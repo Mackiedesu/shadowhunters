@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Play, BookOpen, Plus, LogIn, LogOut, Copy, Eye } from 'lucide-react';
+import { Play, BookOpen, Plus, LogOut, Eye, User } from 'lucide-react';
 import { OptionsMenu } from './OptionsMenu';
 import { FACTION_DISTRIBUTION } from '../data/cards';
 import { TRANSLATIONS, type Lang } from '../i18n/translations';
@@ -36,6 +36,7 @@ interface Props {
   rooms: RoomSummary[];
   currentRoom: RoomDetail | null;
   yourClientId: string | null;
+  savedPlayerName?: string;
   onCreateRoom: (roomName: string, maxPlayers: number) => void;
   onJoinRoom: (code: string) => void;
   onSpectateRoom: (code: string) => void;
@@ -57,6 +58,7 @@ export const SetupScreen: React.FC<Props> = ({
   rooms,
   currentRoom,
   yourClientId,
+  savedPlayerName = '',
   onCreateRoom,
   onJoinRoom,
   onSpectateRoom,
@@ -68,7 +70,6 @@ export const SetupScreen: React.FC<Props> = ({
   const [renameInput, setRenameInput] = useState('');
   const [roomName, setRoomName] = useState('');
   const [roomMaxPlayers, setRoomMaxPlayers] = useState(6);
-  const [joinCode, setJoinCode] = useState('');
 
   const dist = FACTION_DISTRIBUTION[roomMaxPlayers];
 
@@ -95,22 +96,9 @@ export const SetupScreen: React.FC<Props> = ({
         {currentRoom && currentRoom.status === 'waiting' ? (
           <div className="waiting-room">
             <div className="waiting-header">
-              <div>
-                <small className="room-code-label">{t.roomCodeLabel}</small>
-                <div className="room-code-row">
-                  <strong className="room-code-big">{currentRoom.code}</strong>
-                  <button
-                    type="button"
-                    className="btn-ghost btn-sm"
-                    onClick={() => navigator.clipboard?.writeText(currentRoom.code)}
-                  >
-                    <Copy size={13} /> {t.copy}
-                  </button>
-                </div>
-              </div>
-              <div className="waiting-meta">
-                <strong>{currentRoom.name}</strong>
-                <span>
+              <div className="waiting-room-identity">
+                <strong className="waiting-room-title">{currentRoom.name}</strong>
+                <span className="waiting-room-count">
                   {currentRoom.seats.length} / {currentRoom.maxPlayers} {t.humansRestBots}
                 </span>
               </div>
@@ -183,18 +171,25 @@ export const SetupScreen: React.FC<Props> = ({
           </div>
         ) : (
           <div className="setup-form">
-            <div className="ws-status-row">
-              <span className={`ws-dot ${wsConnected ? 'online' : 'offline'}`} />
-              <span>{wsConnected ? t.serverConnected : t.serverConnecting}</span>
+            <div className="ws-status-bar">
+              <div className="ws-status-row">
+                <span className={`ws-dot ${wsConnected ? 'online' : 'offline'}`} />
+                <span>{wsConnected ? t.serverConnected : t.serverConnecting}</span>
+              </div>
+              {savedPlayerName && (
+                <span className="saved-name-chip" title={t.displayName}>
+                  <User size={12} /> {savedPlayerName}
+                </span>
+              )}
             </div>
 
             {wsError && <div className="error-banner">{wsError}</div>}
 
-            <div className="room-split-grid">
-              <div className="room-box">
-                <h4>
-                  <Plus size={15} /> {t.createNewRoom}
-                </h4>
+            <div className="room-box create-room-box">
+              <h4>
+                <Plus size={15} /> {t.createNewRoom}
+              </h4>
+              <div className="create-room-top-row">
                 <input
                   type="text"
                   className="text-input"
@@ -203,6 +198,16 @@ export const SetupScreen: React.FC<Props> = ({
                   placeholder={t.roomNameOpt}
                   onChange={(e) => setRoomName(e.target.value)}
                 />
+                <button
+                  type="button"
+                  disabled={!wsConnected}
+                  className="btn-primary"
+                  onClick={() => onCreateRoom(roomName, roomMaxPlayers)}
+                >
+                  <Plus size={16} /> {t.createRoom}
+                </button>
+              </div>
+              <div className="create-room-options-row">
                 <div className="pill-row">
                   {[4, 5, 6, 7, 8].map((n) => (
                     <button
@@ -220,46 +225,6 @@ export const SetupScreen: React.FC<Props> = ({
                   <span className="tag shadow">{dist.Shadow}S</span>
                   <span className="tag neutral">{dist.Neutral}N</span>
                 </div>
-                <button
-                  type="button"
-                  disabled={!wsConnected}
-                  className="btn-primary"
-                  onClick={() => onCreateRoom(roomName, roomMaxPlayers)}
-                >
-                  <Plus size={16} /> {t.createRoom}
-                </button>
-              </div>
-
-              <div className="room-box">
-                <h4>
-                  <LogIn size={15} /> {t.joinByCode}
-                </h4>
-                <input
-                  type="text"
-                  className="text-input"
-                  value={joinCode}
-                  maxLength={6}
-                  placeholder={t.enterCode}
-                  onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                />
-                <div className="join-btn-row">
-                  <button
-                    type="button"
-                    disabled={!wsConnected || !joinCode.trim()}
-                    className="btn-accent"
-                    onClick={() => onJoinRoom(joinCode.trim())}
-                  >
-                    <LogIn size={16} /> {t.joinRoom}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!wsConnected || !joinCode.trim()}
-                    className="btn-secondary"
-                    onClick={() => onSpectateRoom(joinCode.trim())}
-                  >
-                    <Eye size={16} /> {t.spectate}
-                  </button>
-                </div>
               </div>
             </div>
 
@@ -274,8 +239,7 @@ export const SetupScreen: React.FC<Props> = ({
                   {rooms.map((r) => (
                     <div key={r.code} className="room-list-item">
                       <div>
-                        <strong>{r.name}</strong>{' '}
-                        <span className="room-code-chip">{r.code}</span>
+                        <strong>{r.name}</strong>
                         <small>
                           {r.humanCount}/{r.maxPlayers} {t.players} •{' '}
                           {r.status === 'waiting'
@@ -291,7 +255,7 @@ export const SetupScreen: React.FC<Props> = ({
                         <button
                           type="button"
                           disabled={!wsConnected || r.humanCount >= r.maxPlayers}
-                          className="btn-secondary btn-sm"
+                          className="btn-primary btn-sm"
                           onClick={() => onJoinRoom(r.code)}
                         >
                           {t.join}

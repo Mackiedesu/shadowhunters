@@ -200,13 +200,14 @@ export function useGameSfx({
       }
     }
 
-    // Equipment equip vs steal
+    // Equipment equip vs steal / loot
     const wasStole =
       hasLog('stole ') ||
       hasLog('Stole ') ||
+      hasLog(' took ') ||
       (anyGainedEquip && anyLostEquip && prevEquipTotal === nextEquipTotal);
-    const handgunStolen =
-      wasStole &&
+    const handgunAcquiredViaTransfer =
+      newCard?.id !== 'handgun' &&
       gameState.players.some((nextP) => {
         const prevP = prevById.get(nextP.id);
         return (
@@ -215,11 +216,11 @@ export function useGameSfx({
           nextP.equipment.some((e) => e.id === 'handgun')
         );
       });
-    if (handgunStolen) {
-      soundManager.play('handgun_draw', offset + 120);
+    if (handgunAcquiredViaTransfer) {
+      soundManager.play('handgun_draw', anyDied ? offset + 380 : offset + 120);
     } else if (wasStole) {
       soundManager.play('steal_item', offset + 120);
-    } else if (anyGainedEquip) {
+    } else if (anyGainedEquip && newCard?.id !== 'handgun' && newCard?.id !== 'chainsaw') {
       soundManager.play('equip_item', offset + 100);
     }
 
@@ -231,15 +232,17 @@ export function useGameSfx({
       hasLog('Talisman blocks');
     const attackMissed = hasLog('attack missed');
 
+    // Check attacker's equipment BEFORE the attack resolved (prevState), so killing a target
+    // and auto-looting their Handgun in the same step never falsely triggers handgun_hit.
     const attackerFromLog = newLogs
       .map((l) => l.text.match(/\(Attack by ([^)]+)\)/)?.[1])
       .find(Boolean);
-    const attackerPlayer = attackerFromLog
-      ? gameState.players.find((p) => p.name === attackerFromLog)
+    const attackerPlayerBefore = attackerFromLog
+      ? prevState.players.find((p) => p.name === attackerFromLog)
       : null;
     const isHandgunAttackHit =
       maxDmgTaken > 0 &&
-      Boolean(attackerPlayer?.equipment.some((eq) => eq.id === 'handgun'));
+      Boolean(attackerPlayerBefore?.equipment.some((eq) => eq.id === 'handgun'));
 
     if (dynamiteExploded) {
       soundManager.play('dynamite_boom', offset);

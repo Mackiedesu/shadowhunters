@@ -132,7 +132,7 @@ export const TRANSLATIONS = {
     predictRole: 'Guess',
     guessCharOpt: 'Character?',
     renameLabel: 'Change Name in Room',
-    renamePlaceholder: 'Nhập tên nhân vật',
+    renamePlaceholder: 'Enter player name',
     renameBtn: 'Rename',
     matchProgress: 'Match progress',
     roundLabel: 'Round',

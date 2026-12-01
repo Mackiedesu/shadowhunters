@@ -45,6 +45,11 @@ export function App() {
   const [yourPlayerIndex, setYourPlayerIndex] = useState<number | null>(null);
   const [yourClientId, setYourClientId] = useState<string | null>(null);
   const [isSpectator, setIsSpectator] = useState(false);
+  const [savedPlayerName, setSavedPlayerName] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    return (sessionStorage.getItem('sh_player_name') || '').trim().slice(0, 16);
+  });
+  const pendingRenameRef = useRef<string | null>(null);
 
   const [showRef, setShowRef] = useState(false);
   const [lightbox, setLightbox] = useState<{
@@ -272,7 +277,14 @@ export function App() {
         if (closed || wsRef.current !== ws) return;
         setWsConnected(true);
         setWsError(null);
-        ws.send(JSON.stringify({ type: 'identify', sessionId }));
+        const storedName = (sessionStorage.getItem('sh_player_name') || '').trim().slice(0, 16);
+        ws.send(
+          JSON.stringify({
+            type: 'identify',
+            sessionId,
+            playerName: storedName || undefined,
+          })
+        );
         if (pingTimer) clearInterval(pingTimer);
         pingTimer = setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
@@ -295,6 +307,16 @@ export function App() {
             setGameState(msg.gameState);
             setTurnTimerSeconds(msg.timerSeconds ?? null);
             setWsError(null);
+            if (!msg.isSpectator && msg.yourClientId && pendingRenameRef.current) {
+              const mySeat = (msg.room?.seats || []).find(
+                (s: { clientId: string; playerName: string }) => s.clientId === msg.yourClientId
+              );
+              if (mySeat && mySeat.playerName === pendingRenameRef.current) {
+                sessionStorage.setItem('sh_player_name', mySeat.playerName);
+                setSavedPlayerName(mySeat.playerName);
+                pendingRenameRef.current = null;
+              }
+            }
           } else if (msg.type === 'timer_tick') {
             setTurnTimerSeconds(msg.timerSeconds);
           } else if (msg.type === 'left_room') {
@@ -304,6 +326,7 @@ export function App() {
             setYourPlayerIndex(null);
             setIsSpectator(false);
           } else if (msg.type === 'error') {
+            pendingRenameRef.current = null;
             setWsError(msg.message);
           }
         } catch {
@@ -469,18 +492,31 @@ export function App() {
           rooms={rooms}
           currentRoom={currentRoom}
           yourClientId={yourClientId}
+          savedPlayerName={savedPlayerName}
           onCreateRoom={(roomName, maxPlayers) =>
-            sendWs({ type: 'create_room', roomName, maxPlayers })
+            sendWs({
+              type: 'create_room',
+              roomName,
+              maxPlayers,
+              playerName: savedPlayerName || undefined,
+            })
           }
           onJoinRoom={(code) =>
-            sendWs({ type: 'join_room', code })
+            sendWs({
+              type: 'join_room',
+              code,
+              playerName: savedPlayerName || undefined,
+            })
           }
           onSpectateRoom={(code) =>
             sendWs({ type: 'spectate_room', code })
           }
-          onRenamePlayer={(name) =>
-            sendWs({ type: 'rename_player', name })
-          }
+          onRenamePlayer={(name) => {
+            const clean = name.trim().slice(0, 16);
+            if (!clean) return;
+            pendingRenameRef.current = clean;
+            sendWs({ type: 'rename_player', name: clean });
+          }}
           onLeaveRoom={() => sendWs({ type: 'leave_room' })}
           onStartRoomGame={() => sendWs({ type: 'start_room_game' })}
         />
@@ -526,7 +562,6 @@ export function App() {
         <div className="brand">
           <span>⚔️</span>
           <strong>SHADOW HUNTERS</strong>
-          {currentRoom && <span className="room-code-chip">{currentRoom.code}</span>}
           {isSpectator && (
             <span className="spectator-chip">
               👁 {lang === 'vi' ? 'Đang xem' : 'Spectating'}

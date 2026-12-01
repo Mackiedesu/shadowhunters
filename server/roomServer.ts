@@ -92,8 +92,32 @@ const httpServer = http.createServer((req, res) => {
 
 const wss = new WebSocketServer({ server: httpServer });
 
-const clients = new Map<string, { ws: WebSocket; roomCode: string | null; sessionId?: string }>();
+const clients = new Map<
+  string,
+  { ws: WebSocket; roomCode: string | null; sessionId?: string; savedPlayerName?: string }
+>();
 const rooms = new Map<string, Room>();
+
+function pickSeatPlayerName(room: Room | null, preferredName?: string): string {
+  const base = String(preferredName || '').trim().slice(0, 16);
+  const isTaken = (candidate: string) =>
+    Boolean(room?.seats.some((s) => s.playerName.toLowerCase() === candidate.toLowerCase()));
+
+  if (base) {
+    if (!isTaken(base)) return base;
+    for (let suffix = 2; suffix <= 9; suffix++) {
+      const tag = ` (${suffix})`;
+      const candidate = `${base.slice(0, 16 - tag.length).trimEnd()}${tag}`;
+      if (!isTaken(candidate)) return candidate;
+    }
+  }
+
+  let num = 1;
+  while (isTaken(`Player ${num}`)) {
+    num++;
+  }
+  return `Player ${num}`;
+}
 
 let idSeq = 1;
 function makeClientId(): string {
@@ -454,6 +478,10 @@ wss.on('connection', (ws) => {
       const sessionId = String(msg.sessionId || '').trim();
       if (!sessionId) return;
       client.sessionId = sessionId;
+      const incomingName = String(msg.playerName || '').trim().slice(0, 16);
+      if (incomingName) {
+        client.savedPlayerName = incomingName;
+      }
 
       // Check if this sessionId has an active or grace-period seat in any room
       for (const room of rooms.values()) {
@@ -488,7 +516,9 @@ wss.on('connection', (ws) => {
       leaveCurrentRoom(clientId);
       const code = makeRoomCode();
       const maxPlayers = Math.min(8, Math.max(4, Number(msg.maxPlayers) || 6));
-      const playerName = 'Player 1';
+      const preferred = String(msg.playerName || client.savedPlayerName || '').trim().slice(0, 16);
+      if (preferred) client.savedPlayerName = preferred;
+      const playerName = pickSeatPlayerName(null, preferred);
       const roomName = String(msg.roomName || `Room ${code}`).trim().slice(0, 24) || `Room ${code}`;
 
       const room: Room = {
@@ -528,13 +558,9 @@ wss.on('connection', (ws) => {
         return;
       }
       leaveCurrentRoom(clientId);
-      let num = 1;
-      while (
-        room.seats.some((s) => s.playerName.toLowerCase() === `player ${num}`)
-      ) {
-        num++;
-      }
-      const playerName = `Player ${num}`;
+      const preferred = String(msg.playerName || client.savedPlayerName || '').trim().slice(0, 16);
+      if (preferred) client.savedPlayerName = preferred;
+      const playerName = pickSeatPlayerName(room, preferred);
       room.seats.push({ clientId, sessionId: client.sessionId, playerName });
       client.roomCode = code;
       broadcastRoomState(room);
@@ -589,6 +615,7 @@ wss.on('connection', (ws) => {
       const seat = room.seats.find((s) => s.clientId === clientId);
       if (!seat) return;
       seat.playerName = newName;
+      client.savedPlayerName = newName;
       broadcastRoomState(room);
       return;
     }
