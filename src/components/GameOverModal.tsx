@@ -8,10 +8,11 @@ import type { GameState } from '../types/game';
 interface Props {
   lang: Lang;
   state: GameState;
+  isSpectator?: boolean;
   onPlayAgain: () => void;
 }
 
-export const GameOverModal: React.FC<Props> = ({ lang, state, onPlayAgain }) => {
+export const GameOverModal: React.FC<Props> = ({ lang, state, isSpectator, onPlayAgain }) => {
   const t = TRANSLATIONS[lang];
   const winnerIds = new Set(state.winners.map((w) => w.playerId));
 
@@ -81,7 +82,7 @@ export const GameOverModal: React.FC<Props> = ({ lang, state, onPlayAgain }) => 
 
         <div className="gameover-footer">
           <button type="button" className="btn-primary btn-lg gameover-play-btn" onClick={onPlayAgain}>
-            <RotateCcw size={18} /> {t.playAgain}
+            <RotateCcw size={18} /> {isSpectator ? t.backToLobby : t.playAgain}
           </button>
         </div>
       </div>

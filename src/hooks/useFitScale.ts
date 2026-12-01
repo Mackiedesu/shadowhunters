@@ -30,7 +30,7 @@ export function useFitScale(
       const padW = Math.max(0, rect.width - 8);
       const padH = Math.max(0, rect.height - 8);
       const raw = Math.min(padW / designWidth, padH / designHeight);
-      const clamped = Math.min(1.04, Math.max(0.46, Number(raw.toFixed(4))));
+      const clamped = Math.min(1.04, Math.max(0.36, Number(raw.toFixed(4))));
 
       setResult((prev) =>
         prev.active && Math.abs(prev.scale - clamped) < 0.003
@@ -41,12 +41,23 @@ export function useFitScale(
 
     compute();
 
-    const ro = new ResizeObserver(compute);
+    let rafId: number | null = null;
+    const scheduleCompute = () => {
+      compute();
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        compute();
+      });
+    };
+
+    const ro = new ResizeObserver(scheduleCompute);
     ro.observe(el);
-    window.addEventListener('resize', compute);
+    window.addEventListener('resize', scheduleCompute);
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
       ro.disconnect();
-      window.removeEventListener('resize', compute);
+      window.removeEventListener('resize', scheduleCompute);
     };
   }, [containerRef, designWidth, designHeight, enabled, minDesktopWidth]);
 

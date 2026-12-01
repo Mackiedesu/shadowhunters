@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Play, BookOpen, Plus, LogIn, LogOut, Copy } from 'lucide-react';
+import { Play, BookOpen, Plus, LogIn, LogOut, Copy, Eye } from 'lucide-react';
 import { OptionsMenu } from './OptionsMenu';
 import { FACTION_DISTRIBUTION } from '../data/cards';
 import { TRANSLATIONS, type Lang } from '../i18n/translations';
@@ -9,6 +9,7 @@ export interface RoomSummary {
   name: string;
   maxPlayers: number;
   humanCount: number;
+  spectatorCount?: number;
   status: 'waiting' | 'playing' | 'finished';
 }
 
@@ -19,6 +20,7 @@ export interface RoomDetail {
   hostClientId: string;
   status: 'waiting' | 'playing' | 'finished';
   seats: { clientId: string; playerName: string }[];
+  spectatorCount?: number;
 }
 
 interface Props {
@@ -36,6 +38,7 @@ interface Props {
   yourClientId: string | null;
   onCreateRoom: (roomName: string, maxPlayers: number) => void;
   onJoinRoom: (code: string) => void;
+  onSpectateRoom: (code: string) => void;
   onRenamePlayer: (name: string) => void;
   onLeaveRoom: () => void;
   onStartRoomGame: () => void;
@@ -56,6 +59,7 @@ export const SetupScreen: React.FC<Props> = ({
   yourClientId,
   onCreateRoom,
   onJoinRoom,
+  onSpectateRoom,
   onRenamePlayer,
   onLeaveRoom,
   onStartRoomGame,
@@ -238,14 +242,24 @@ export const SetupScreen: React.FC<Props> = ({
                   placeholder={t.enterCode}
                   onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                 />
-                <button
-                  type="button"
-                  disabled={!wsConnected || !joinCode.trim()}
-                  className="btn-accent"
-                  onClick={() => onJoinRoom(joinCode.trim())}
-                >
-                  <LogIn size={16} /> {t.joinRoom}
-                </button>
+                <div className="join-btn-row">
+                  <button
+                    type="button"
+                    disabled={!wsConnected || !joinCode.trim()}
+                    className="btn-accent"
+                    onClick={() => onJoinRoom(joinCode.trim())}
+                  >
+                    <LogIn size={16} /> {t.joinRoom}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!wsConnected || !joinCode.trim()}
+                    className="btn-secondary"
+                    onClick={() => onSpectateRoom(joinCode.trim())}
+                  >
+                    <Eye size={16} /> {t.spectate}
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -269,16 +283,29 @@ export const SetupScreen: React.FC<Props> = ({
                             : r.status === 'playing'
                             ? t.inGame
                             : t.finished}
+                          {(r.spectatorCount ?? 0) > 0 &&
+                            ` • 👁 ${r.spectatorCount} ${t.spectatorsLabel}`}
                         </small>
                       </div>
-                      <button
-                        type="button"
-                        disabled={!wsConnected || r.status !== 'waiting' || r.humanCount >= r.maxPlayers}
-                        className="btn-secondary btn-sm"
-                        onClick={() => onJoinRoom(r.code)}
-                      >
-                        {r.status === 'waiting' ? t.join : t.playing}
-                      </button>
+                      {r.status === 'waiting' ? (
+                        <button
+                          type="button"
+                          disabled={!wsConnected || r.humanCount >= r.maxPlayers}
+                          className="btn-secondary btn-sm"
+                          onClick={() => onJoinRoom(r.code)}
+                        >
+                          {t.join}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!wsConnected}
+                          className="btn-accent btn-sm"
+                          onClick={() => onSpectateRoom(r.code)}
+                        >
+                          <Eye size={13} /> {t.spectate}
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>

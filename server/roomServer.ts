@@ -30,6 +30,7 @@ interface Room {
   hostClientId: string;
   status: 'waiting' | 'playing' | 'finished';
   seats: Seat[];
+  spectators: Set<string>;
   gameState: GameState | null;
   timerSeconds: number | null;
   lastTimerKey: string;
@@ -119,23 +120,63 @@ const HIDDEN_CHARACTER: CharacterDef = {
   abilityDescription: '',
 };
 
-function sanitizeGameStateForPlayer(state: GameState, myPlayerIndex: number): GameState {
-  const myId = `p_${myPlayerIndex}`;
+function maskPrivatePending(
+  state: GameState,
+  myId: string | null
+): GameState['pending'] {
+  const p = state.pending;
+  if (!p) return null;
+  if (p.type === 'hermit_response') {
+    const canSee = myId !== null && (p.fromPlayerId === myId || p.targetPlayerId === myId);
+    if (!canSee) {
+      return {
+        ...p,
+        card: {
+          ...p.card,
+          id: 'hidden',
+          name: 'Hermit Card',
+          description: '',
+        },
+      };
+    }
+  }
+  if (p.type === 'resolve_card_target' && p.card.deck === 'hermit') {
+    const canSee = myId !== null && p.playerId === myId;
+    if (!canSee) {
+      return {
+        ...p,
+        card: {
+          ...p.card,
+          id: 'hidden',
+          name: 'Hermit Card',
+          description: '',
+        },
+      };
+    }
+  }
+  return p;
+}
+
+function sanitizeGameStateForPlayer(state: GameState, myPlayerIndex: number | null): GameState {
+  const myId = myPlayerIndex !== null ? `p_${myPlayerIndex}` : null;
   const current = state.players[state.currentPlayerIndex];
-  const isHermitDrawer = state.lastDrawnByPlayerId
-    ? state.lastDrawnByPlayerId === myId
-    : current?.id === myId;
+  const isHermitDrawer =
+    myId !== null &&
+    (state.lastDrawnByPlayerId ? state.lastDrawnByPlayerId === myId : current?.id === myId);
   const isHermitReceiver =
-    state.pending?.type === 'hermit_response' && state.pending.targetPlayerId === myId;
+    myId !== null &&
+    state.pending?.type === 'hermit_response' &&
+    state.pending.targetPlayerId === myId;
   const hideHermitBanner =
     state.lastDrawnCard?.deck === 'hermit' && !isHermitDrawer && !isHermitReceiver;
 
   return {
     ...state,
+    pending: maskPrivatePending(state, myId),
     lastDrawnCard: hideHermitBanner ? null : state.lastDrawnCard,
     lastDrawnByPlayerId: hideHermitBanner ? null : state.lastDrawnByPlayerId,
     logs: state.logs.map((entry) => {
-      const canSeeFull = !entry.visibleTo || entry.visibleTo.includes(myId);
+      const canSeeFull = !entry.visibleTo || (myId !== null && entry.visibleTo.includes(myId));
       return {
         id: entry.id,
         turn: entry.turn,
@@ -144,11 +185,11 @@ function sanitizeGameStateForPlayer(state: GameState, myPlayerIndex: number): Ga
       };
     }),
     players: state.players.map((p, idx) => {
-      const canSee = idx === myPlayerIndex || p.revealed || !p.alive;
+      const canSee = (myPlayerIndex !== null && idx === myPlayerIndex) || p.revealed || !p.alive;
       return {
         ...p,
         character: canSee ? p.character : HIDDEN_CHARACTER,
-        knownIdentities: idx === myPlayerIndex ? p.knownIdentities : {},
+        knownIdentities: myPlayerIndex !== null && idx === myPlayerIndex ? p.knownIdentities : {},
       };
     }),
   };
@@ -166,6 +207,7 @@ function broadcastRoomsList() {
     name: r.name,
     maxPlayers: r.maxPlayers,
     humanCount: r.seats.length,
+    spectatorCount: r.spectators.size,
     status: r.status,
   }));
   for (const c of clients.values()) {
@@ -178,25 +220,45 @@ function broadcastRoomState(room: Room) {
     clientId: s.clientId,
     playerName: s.playerName,
   }));
+  const roomPayload = {
+    code: room.code,
+    name: room.name,
+    maxPlayers: room.maxPlayers,
+    hostClientId: room.hostClientId,
+    status: room.status,
+    seats: safeSeats,
+    spectatorCount: room.spectators.size,
+  };
   room.seats.forEach((seat, idx) => {
     const client = clients.get(seat.clientId);
     if (!client) return;
     send(client.ws, {
       type: 'room_state',
-      room: {
-        code: room.code,
-        name: room.name,
-        maxPlayers: room.maxPlayers,
-        hostClientId: room.hostClientId,
-        status: room.status,
-        seats: safeSeats,
-      },
+      room: roomPayload,
       yourPlayerIndex: idx,
       yourClientId: seat.clientId,
+      isSpectator: false,
       gameState: room.gameState ? sanitizeGameStateForPlayer(room.gameState, idx) : null,
       timerSeconds: room.timerSeconds,
     });
   });
+
+  const spectatorGameState = room.gameState
+    ? sanitizeGameStateForPlayer(room.gameState, null)
+    : null;
+  for (const specClientId of room.spectators) {
+    const client = clients.get(specClientId);
+    if (!client) continue;
+    send(client.ws, {
+      type: 'room_state',
+      room: roomPayload,
+      yourPlayerIndex: null,
+      yourClientId: specClientId,
+      isSpectator: true,
+      gameState: spectatorGameState,
+      timerSeconds: room.timerSeconds,
+    });
+  }
 }
 
 function clearRoomTimers(room: Room) {
@@ -263,6 +325,10 @@ function syncRoomLoop(room: Room) {
           const c = clients.get(seat.clientId);
           if (c) send(c.ws, { type: 'timer_tick', timerSeconds: room.timerSeconds });
         }
+        for (const specClientId of room.spectators) {
+          const c = clients.get(specClientId);
+          if (c) send(c.ws, { type: 'timer_tick', timerSeconds: room.timerSeconds });
+        }
       }
     }, 1000);
   }
@@ -275,6 +341,12 @@ function leaveCurrentRoom(clientId: string) {
   if (!roomCode) return;
   const room = rooms.get(roomCode);
   if (!room) return;
+
+  if (room.spectators.delete(clientId)) {
+    broadcastRoomState(room);
+    broadcastRoomsList();
+    return;
+  }
 
   const seatIdx = room.seats.findIndex((s) => s.clientId === clientId);
   if (seatIdx !== -1) {
@@ -304,6 +376,14 @@ function leaveCurrentRoom(clientId: string) {
   );
   if (activeHumans.length === 0) {
     clearRoomTimers(room);
+    for (const specClientId of room.spectators) {
+      const sc = clients.get(specClientId);
+      if (sc) {
+        sc.roomCode = null;
+        send(sc.ws, { type: 'left_room' });
+      }
+    }
+    room.spectators.clear();
     rooms.delete(room.code);
   } else {
     if (room.hostClientId === clientId) {
@@ -319,6 +399,12 @@ function handleSocketDisconnect(clientId: string) {
   if (!client || !client.roomCode) return;
   const room = rooms.get(client.roomCode);
   if (!room) return;
+
+  if (room.spectators.has(clientId)) {
+    leaveCurrentRoom(clientId);
+    clients.delete(clientId);
+    return;
+  }
 
   const seat = room.seats.find((s) => s.clientId === clientId);
   if (!seat) return;
@@ -343,6 +429,7 @@ wss.on('connection', (ws) => {
       name: r.name,
       maxPlayers: r.maxPlayers,
       humanCount: r.seats.length,
+      spectatorCount: r.spectators.size,
       status: r.status,
     })),
   });
@@ -411,6 +498,7 @@ wss.on('connection', (ws) => {
         hostClientId: clientId,
         status: 'waiting',
         seats: [{ clientId, sessionId: client.sessionId, playerName }],
+        spectators: new Set<string>(),
         gameState: null,
         timerSeconds: null,
         lastTimerKey: '',
@@ -448,6 +536,28 @@ wss.on('connection', (ws) => {
       }
       const playerName = `Player ${num}`;
       room.seats.push({ clientId, sessionId: client.sessionId, playerName });
+      client.roomCode = code;
+      broadcastRoomState(room);
+      broadcastRoomsList();
+      return;
+    }
+
+    if (msg.type === 'spectate_room') {
+      const code = String(msg.code || '').trim().toUpperCase();
+      const room = rooms.get(code);
+      if (!room) {
+        send(ws, { type: 'error', message: `Room ${code} not found.` });
+        return;
+      }
+      if (room.status === 'waiting' || !room.gameState) {
+        send(ws, {
+          type: 'error',
+          message: `Room ${code} has not started yet. Join as a player instead.`,
+        });
+        return;
+      }
+      leaveCurrentRoom(clientId);
+      room.spectators.add(clientId);
       client.roomCode = code;
       broadcastRoomState(room);
       broadcastRoomsList();

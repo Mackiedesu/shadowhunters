@@ -44,6 +44,7 @@ export function App() {
   const [turnTimerSeconds, setTurnTimerSeconds] = useState<number | null>(null);
   const [yourPlayerIndex, setYourPlayerIndex] = useState<number | null>(null);
   const [yourClientId, setYourClientId] = useState<string | null>(null);
+  const [isSpectator, setIsSpectator] = useState(false);
 
   const [showRef, setShowRef] = useState(false);
   const [lightbox, setLightbox] = useState<{
@@ -231,7 +232,8 @@ export function App() {
     return () => clearLightboxTimer();
   }, []);
 
-  const canIActNow = gameState ? getExpectedHumanActorId(gameState) === myPlayerId : false;
+  const canIActNow =
+    !isSpectator && gameState ? getExpectedHumanActorId(gameState) === myPlayerId : false;
 
   useGameSfx({
     currentRoom,
@@ -287,8 +289,9 @@ export function App() {
             setRooms(msg.rooms || []);
           } else if (msg.type === 'room_state') {
             setCurrentRoom(msg.room);
-            setYourPlayerIndex(msg.yourPlayerIndex);
+            setYourPlayerIndex(msg.yourPlayerIndex ?? null);
             setYourClientId(msg.yourClientId);
+            setIsSpectator(Boolean(msg.isSpectator));
             setGameState(msg.gameState);
             setTurnTimerSeconds(msg.timerSeconds ?? null);
             setWsError(null);
@@ -299,6 +302,7 @@ export function App() {
             setGameState(null);
             setTurnTimerSeconds(null);
             setYourPlayerIndex(null);
+            setIsSpectator(false);
           } else if (msg.type === 'error') {
             setWsError(msg.message);
           }
@@ -446,6 +450,7 @@ export function App() {
     setGameState(null);
     setTurnTimerSeconds(null);
     setYourPlayerIndex(null);
+    setIsSpectator(false);
   };
 
   if (!gameState) {
@@ -469,6 +474,9 @@ export function App() {
           }
           onJoinRoom={(code) =>
             sendWs({ type: 'join_room', code })
+          }
+          onSpectateRoom={(code) =>
+            sendWs({ type: 'spectate_room', code })
           }
           onRenamePlayer={(name) =>
             sendWs({ type: 'rename_player', name })
@@ -519,6 +527,23 @@ export function App() {
           <span>⚔️</span>
           <strong>SHADOW HUNTERS</strong>
           {currentRoom && <span className="room-code-chip">{currentRoom.code}</span>}
+          {isSpectator && (
+            <span className="spectator-chip">
+              👁 {lang === 'vi' ? 'Đang xem' : 'Spectating'}
+            </span>
+          )}
+          {!isSpectator && (currentRoom?.spectatorCount ?? 0) > 0 && (
+            <span
+              className="spectator-chip"
+              title={
+                lang === 'vi'
+                  ? `${currentRoom?.spectatorCount} người đang xem`
+                  : `${currentRoom?.spectatorCount} spectating`
+              }
+            >
+              👁 {currentRoom?.spectatorCount}
+            </span>
+          )}
         </div>
         <div className="top-bar-center">
           <MatchProgressBar lang={lang} state={gameState} />
@@ -578,14 +603,26 @@ export function App() {
                 const angle = Math.PI / 2 + (visualIdx / total) * Math.PI * 2;
                 const cosA = Math.cos(angle);
                 const sinA = Math.sin(angle);
+                const isBottomAnchor = sinA > 0.78;
+                const isTopAnchor = sinA < -0.78;
+                const isMe = !isSpectator && idx === yourPlayerIndex;
                 const leftPct = 50 + 42.4 * cosA;
-                const topPct = 50 + 41.6 * sinA;
+                const topPct = isBottomAnchor
+                  ? 98.8
+                  : isTopAnchor
+                  ? 1.2
+                  : 50 + 41.6 * sinA;
                 const dockSide: 'left' | 'right' | 'top' =
                   sinA < -0.75 ? 'top' : cosA < -0.05 ? 'left' : 'right';
+                const anchorClass = isBottomAnchor
+                  ? 'seat-anchor-bottom'
+                  : isTopAnchor
+                  ? 'seat-anchor-top'
+                  : '';
                 return (
                   <div
                     key={p.id}
-                    className="player-seat-pos"
+                    className={`player-seat-pos ${anchorClass} ${isMe ? 'seat-is-me' : ''}`}
                     style={{ left: `${leftPct}%`, top: `${topPct}%` }}
                   >
                     <PlayerCard
@@ -594,7 +631,7 @@ export function App() {
                       isCurrentTurn={idx === gameState.currentPlayerIndex}
                       isPassAndPlay={false}
                       isOnlineMode={true}
-                      isOnlineMe={idx === yourPlayerIndex}
+                      isOnlineMe={isMe}
                       isHighlighted={highlightedPlayerId === p.id}
                       viewerKnowsFaction={myPlayer?.knownIdentities[p.id]}
                       prediction={predictions[p.id]}
@@ -627,6 +664,7 @@ export function App() {
             state={gameState}
             turnTimerSeconds={turnTimerSeconds}
             myPlayerId={myPlayerId}
+            isSpectator={isSpectator}
             onRollMove={() => dispatchAction({ type: 'roll_move' })}
             onEmiTeleport={() => dispatchAction({ type: 'emi_teleport' })}
             onAreaAction={() => dispatchAction({ type: 'area_action' })}
@@ -684,7 +722,12 @@ export function App() {
         <CardReferenceModal lang={lang} onClose={() => setShowRef(false)} onZoomImage={openZoom} />
       )}
       {gameState.phase === 'game_over' && (
-        <GameOverModal lang={lang} state={gameState} onPlayAgain={handleLeaveRoom} />
+        <GameOverModal
+          lang={lang}
+          state={gameState}
+          isSpectator={isSpectator}
+          onPlayAgain={handleLeaveRoom}
+        />
       )}
       {lightbox && (
         <ImageLightbox

@@ -89,6 +89,7 @@ interface Props {
   state: GameState;
   turnTimerSeconds: number | null;
   myPlayerId?: string | null;
+  isSpectator?: boolean;
   onRollMove: () => void;
   onEmiTeleport: () => void;
   onAreaAction: () => void;
@@ -119,6 +120,7 @@ export const ActionPanel: React.FC<Props> = ({
   state,
   turnTimerSeconds,
   myPlayerId,
+  isSpectator = false,
   onRollMove,
   onEmiTeleport,
   onAreaAction,
@@ -161,7 +163,7 @@ export const ActionPanel: React.FC<Props> = ({
     hasEquipment(current, 'masamune') && !state.hasAttacked && attackTargets.length > 0;
 
   const isPendingForHuman = (() => {
-    if (!pending) return false;
+    if (isSpectator || !pending) return false;
     if (pending.type === 'pass_and_play_gate') return true;
     if (pending.type === 'hermit_response') {
       const t = state.players.find((x) => x.id === pending.targetPlayerId);
@@ -182,9 +184,12 @@ export const ActionPanel: React.FC<Props> = ({
     return current.isHuman && (!myPlayerId || current.id === myPlayerId);
   })();
 
-  const isMyTurn = current.isHuman && (!myPlayerId || current.id === myPlayerId);
+  const isMyTurn = !isSpectator && current.isHuman && (!myPlayerId || current.id === myPlayerId);
   const isOutOfTurnPrompt = isPendingForHuman && !isMyTurn;
-  const needsMyAction = state.phase !== 'game_over' && (isPendingForHuman || (!state.pending && isMyTurn));
+  const needsMyAction =
+    !isSpectator &&
+    state.phase !== 'game_over' &&
+    (isPendingForHuman || (!state.pending && isMyTurn));
 
   const filteredLogs = state.logs.filter((entry) => {
     if (logFilter === 'all') return true;
@@ -193,6 +198,8 @@ export const ActionPanel: React.FC<Props> = ({
     }
     return entry.tone === 'card' || entry.tone === 'reveal';
   });
+  const recentLogs = filteredLogs.slice(0, 6);
+  const visibleLogs = logCollapsed ? state.logs.slice(0, 1) : recentLogs;
 
   const canUseAbilityNow = (() => {
     if (!current.isHuman || !current.alive || !current.revealed || current.abilityVoided) return false;
@@ -220,7 +227,13 @@ export const ActionPanel: React.FC<Props> = ({
   })();
 
   return (
-    <div className={`action-panel ${needsMyAction ? 'is-my-action' : ''}`}>
+    <div className={`action-panel ${needsMyAction ? 'is-my-action' : ''} ${isSpectator ? 'is-spectator' : ''}`}>
+      {isSpectator && (
+        <div className="spectator-banner">
+          <Eye size={14} />
+          <span>{t.spectatorBanner}</span>
+        </div>
+      )}
       {needsMyAction && (
         <div className={`action-alert-banner ${isOutOfTurnPrompt ? 'is-urgent' : ''}`}>
           <Zap size={14} />
@@ -434,7 +447,7 @@ export const ActionPanel: React.FC<Props> = ({
           >
             {logCollapsed ? (
               <>
-                <ChevronDown size={14} /> {t.expandLog} ({state.logs.length})
+                <ChevronDown size={14} /> {t.expandLog} ({Math.min(6, state.logs.length)})
               </>
             ) : (
               <>
@@ -475,10 +488,10 @@ export const ActionPanel: React.FC<Props> = ({
           </div>
         )}
         <div className="log-entries">
-          {(logCollapsed ? state.logs.slice(0, 1) : filteredLogs).length === 0 ? (
+          {visibleLogs.length === 0 ? (
             <div className="log-empty-hint">{t.noMatchingLogs}</div>
           ) : (
-            (logCollapsed ? state.logs.slice(0, 1) : filteredLogs).map((entry) => (
+            visibleLogs.map((entry) => (
               <div
                 key={entry.id}
                 className={`log-item log-${entry.tone} ${logCollapsed ? 'log-latest-animate' : ''}`}
