@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Dices,
   Sparkles,
@@ -202,12 +202,67 @@ export const ActionPanel: React.FC<Props> = ({
     }
     return entry.tone === 'card' || entry.tone === 'reveal';
   });
-  const recentLogs = filteredLogs.slice(0, 6);
-  const visibleLogs = logCollapsed ? state.logs.slice(0, 1) : recentLogs;
-  const visibleLogsSig = visibleLogs.map((entry) => entry.id).join(',');
+  const MAX_VISIBLE_LOG_ITEMS = 6;
+  const visibleLogs = logCollapsed ? state.logs.slice(0, 1) : filteredLogs;
+  const topVisibleSig = visibleLogs
+    .slice(0, MAX_VISIBLE_LOG_ITEMS)
+    .map((entry) => entry.id)
+    .join(',');
+  const visibleLogsSig = `${visibleLogs.length}:${topVisibleSig}`;
 
-  // Dynamically size .log-entries on desktop (>= 900px) so the sidebar shrink-wraps
-  // content in real time and never slices a log item horizontally in half when scrolling.
+  // Reset log scroll position when switching filter tabs
+  useEffect(() => {
+    if (logEntriesRef.current) {
+      logEntriesRef.current.scrollTop = 0;
+    }
+  }, [logFilter]);
+
+  // Isolate vertical touch scrolling inside .log-entries on mobile/tablet WebViews:
+  // swiping inside the log scrolls only the log (no scroll-chaining at top/bottom),
+  // while swiping outside the log scrolls the page normally.
+  useEffect(() => {
+    const entriesEl = logEntriesRef.current;
+    if (!entriesEl) return;
+
+    let lastY = 0;
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      lastY = e.touches[0].clientY;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const canScroll = entriesEl.scrollHeight > entriesEl.clientHeight + 1;
+      if (!canScroll) return;
+
+      const curY = e.touches[0].clientY;
+      const deltaY = curY - lastY;
+      lastY = curY;
+
+      const atTop = entriesEl.scrollTop <= 0;
+      const atBottom =
+        entriesEl.scrollTop + entriesEl.clientHeight >= entriesEl.scrollHeight - 1;
+
+      if ((atTop && deltaY > 0) || (atBottom && deltaY < 0)) {
+        // Prevent overscroll chaining to the outer page at top/bottom of log
+        e.preventDefault();
+      }
+      e.stopPropagation();
+    };
+
+    entriesEl.addEventListener('touchstart', onTouchStart, { passive: true });
+    entriesEl.addEventListener('touchmove', onTouchMove, { passive: false });
+
+    return () => {
+      entriesEl.removeEventListener('touchstart', onTouchStart);
+      entriesEl.removeEventListener('touchmove', onTouchMove);
+    };
+  }, []);
+
+  // Dynamically size .log-entries on both desktop & mobile so:
+  // - At most 6 most-recent complete log items are shown at once (scroll up/down for older logs)
+  // - The sidebar shrink-wraps content in real time
+  // - No log item is ever sliced horizontally in half at the bottom edge
   useLayoutEffect(() => {
     const panelEl = actionPanelRef.current;
     const logSectionEl = logSectionRef.current;
@@ -215,81 +270,37 @@ export const ActionPanel: React.FC<Props> = ({
     if (!panelEl || !logSectionEl || !entriesEl) return;
 
     const recomputeLogSnap = () => {
-      if (logCollapsed || window.innerWidth < 900) {
+      if (logCollapsed) {
         entriesEl.style.maxHeight = '';
         return;
       }
 
-      const colEl = panelEl.parentElement;
-      if (!colEl) return;
-      const colHeight = colEl.clientHeight;
-      if (colHeight <= 0) return;
-
-      const panelCs = window.getComputedStyle(panelEl);
-      const panelPadY =
-        (parseFloat(panelCs.paddingTop) || 0) +
-        (parseFloat(panelCs.paddingBottom) || 0) +
-        (parseFloat(panelCs.borderTopWidth) || 0) +
-        (parseFloat(panelCs.borderBottomWidth) || 0);
-      const panelGap = parseFloat(panelCs.rowGap || panelCs.gap) || 0;
-
-      const panelChildren = Array.from(panelEl.children) as HTMLElement[];
-      let otherChildrenHeight = 0;
-      for (const child of panelChildren) {
-        if (child === logSectionEl) continue;
-        otherChildrenHeight += child.getBoundingClientRect().height;
-      }
-      const gapsTotal = Math.max(0, panelChildren.length - 1) * panelGap;
-
-      const logCs = window.getComputedStyle(logSectionEl);
-      const logChromeY =
-        (parseFloat(logCs.paddingTop) || 0) +
-        (parseFloat(logCs.paddingBottom) || 0) +
-        (parseFloat(logCs.borderTopWidth) || 0) +
-        (parseFloat(logCs.borderBottomWidth) || 0);
-
-      let logOtherHeight = 0;
-      for (const child of Array.from(logSectionEl.children) as HTMLElement[]) {
-        if (child === entriesEl) continue;
-        const cCs = window.getComputedStyle(child);
-        logOtherHeight +=
-          child.getBoundingClientRect().height +
-          (parseFloat(cCs.marginTop) || 0) +
-          (parseFloat(cCs.marginBottom) || 0);
-      }
-
-      const availableForEntries = Math.floor(
-        colHeight -
-          panelPadY -
-          gapsTotal -
-          otherChildrenHeight -
-          logChromeY -
-          logOtherHeight -
-          2
-      );
+      const isDesktop = window.innerWidth >= 900;
 
       // Reset before measuring natural heights without artificial clipping
       entriesEl.style.maxHeight = '';
 
-      const measureCumulative = () => {
+      const measureTopCumulative = () => {
         const items = Array.from(entriesEl.querySelectorAll<HTMLElement>('.log-item'));
-        if (items.length === 0) return { total: 0, cumulative: [] as number[] };
+        const totalCount = items.length;
+        if (totalCount === 0) return { totalCount: 0, cumulative: [] as number[] };
         const entriesCs = window.getComputedStyle(entriesEl);
         const itemGap = parseFloat(entriesCs.rowGap || entriesCs.gap) || 6;
-        let total = 0;
+        const limit = Math.min(MAX_VISIBLE_LOG_ITEMS, totalCount);
+        let acc = 0;
         const cumulative: number[] = [];
-        for (let i = 0; i < items.length; i++) {
+        for (let i = 0; i < limit; i++) {
           const h = Math.ceil(items[i].getBoundingClientRect().height);
-          total += (i > 0 ? itemGap : 0) + h;
-          cumulative.push(total);
+          acc += (i > 0 ? itemGap : 0) + h;
+          cumulative.push(acc);
         }
-        return { total, cumulative };
+        return { totalCount, cumulative };
       };
 
-      const pickSnappedHeight = (cumulative: number[]) => {
+      const pickSnappedHeight = (cumulative: number[], budget: number) => {
         let snapped = 0;
         for (const ch of cumulative) {
-          if (ch <= availableForEntries) {
+          if (ch <= budget) {
             snapped = ch;
           } else {
             break;
@@ -300,23 +311,81 @@ export const ActionPanel: React.FC<Props> = ({
         return Math.max(snapped, minReadable);
       };
 
-      const first = measureCumulative();
-      if (first.cumulative.length === 0 || first.total <= availableForEntries) {
+      let availableForEntries = Infinity;
+      if (isDesktop) {
+        const colEl = panelEl.parentElement;
+        if (!colEl) return;
+        const colHeight = colEl.clientHeight;
+        if (colHeight <= 0) return;
+
+        const panelCs = window.getComputedStyle(panelEl);
+        const panelPadY =
+          (parseFloat(panelCs.paddingTop) || 0) +
+          (parseFloat(panelCs.paddingBottom) || 0) +
+          (parseFloat(panelCs.borderTopWidth) || 0) +
+          (parseFloat(panelCs.borderBottomWidth) || 0);
+        const panelGap = parseFloat(panelCs.rowGap || panelCs.gap) || 0;
+
+        const panelChildren = Array.from(panelEl.children) as HTMLElement[];
+        let otherChildrenHeight = 0;
+        for (const child of panelChildren) {
+          if (child === logSectionEl) continue;
+          otherChildrenHeight += child.getBoundingClientRect().height;
+        }
+        const gapsTotal = Math.max(0, panelChildren.length - 1) * panelGap;
+
+        const logCs = window.getComputedStyle(logSectionEl);
+        const logChromeY =
+          (parseFloat(logCs.paddingTop) || 0) +
+          (parseFloat(logCs.paddingBottom) || 0) +
+          (parseFloat(logCs.borderTopWidth) || 0) +
+          (parseFloat(logCs.borderBottomWidth) || 0);
+
+        let logOtherHeight = 0;
+        for (const child of Array.from(logSectionEl.children) as HTMLElement[]) {
+          if (child === entriesEl) continue;
+          const cCs = window.getComputedStyle(child);
+          logOtherHeight +=
+            child.getBoundingClientRect().height +
+            (parseFloat(cCs.marginTop) || 0) +
+            (parseFloat(cCs.marginBottom) || 0);
+        }
+
+        availableForEntries = Math.floor(
+          colHeight -
+            panelPadY -
+            gapsTotal -
+            otherChildrenHeight -
+            logChromeY -
+            logOtherHeight -
+            2
+        );
+      } else {
+        // Mobile / tablet portrait: allow up to 6 complete items, bounded on ultra-short landscape phones
+        availableForEntries = Math.max(160, Math.floor(window.innerHeight * 0.44));
+      }
+
+      const first = measureTopCumulative();
+      if (first.cumulative.length === 0) return;
+
+      const topLimitHeight = first.cumulative[first.cumulative.length - 1];
+      const needsScroll =
+        first.totalCount > MAX_VISIBLE_LOG_ITEMS || topLimitHeight > availableForEntries;
+      if (!needsScroll) {
         return;
       }
 
       const widthBefore = entriesEl.clientWidth;
-      entriesEl.style.maxHeight = `${pickSnappedHeight(first.cumulative)}px`;
+      const firstBudget = Math.min(availableForEntries, topLimitHeight);
+      entriesEl.style.maxHeight = `${pickSnappedHeight(first.cumulative, firstBudget)}px`;
 
       // If enabling scroll narrowed clientWidth (scrollbar appeared) and wrapped text, re-snap once
       if (entriesEl.clientWidth !== widthBefore) {
-        const second = measureCumulative();
+        const second = measureTopCumulative();
         if (second.cumulative.length > 0) {
-          if (second.total <= availableForEntries) {
-            entriesEl.style.maxHeight = '';
-          } else {
-            entriesEl.style.maxHeight = `${pickSnappedHeight(second.cumulative)}px`;
-          }
+          const secondTopHeight = second.cumulative[second.cumulative.length - 1];
+          const secondBudget = Math.min(availableForEntries, secondTopHeight);
+          entriesEl.style.maxHeight = `${pickSnappedHeight(second.cumulative, secondBudget)}px`;
         }
       }
     };
@@ -595,7 +664,7 @@ export const ActionPanel: React.FC<Props> = ({
           >
             {logCollapsed ? (
               <>
-                <ChevronDown size={14} /> {t.expandLog} ({Math.min(6, state.logs.length)})
+                <ChevronDown size={14} /> {t.expandLog} ({state.logs.length})
               </>
             ) : (
               <>
