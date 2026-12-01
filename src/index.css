@@ -3146,11 +3146,43 @@ button:not(:disabled):active {
 }
 
 .log-entries {
-  max-height: 176px;
+  max-height: none;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
   scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+  scroll-snap-type: y proximity;
+}
+
+.log-entries::-webkit-scrollbar,
+.action-panel::-webkit-scrollbar,
+.target-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.log-entries::-webkit-scrollbar-track,
+.action-panel::-webkit-scrollbar-track,
+.target-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.log-entries::-webkit-scrollbar-thumb,
+.action-panel::-webkit-scrollbar-thumb,
+.target-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
+.log-entries::-webkit-scrollbar-thumb:hover,
+.action-panel::-webkit-scrollbar-thumb:hover,
+.target-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 213, 79, 0.45);
+}
+
+.log-item {
+  flex-shrink: 0;
+  scroll-snap-align: start;
 }
 
 /* Desktop & Discord Activity PC / iPad Landscape Fit (>= 900px) */
@@ -3192,10 +3224,12 @@ button:not(:disabled):active {
     min-height: 0;
     display: flex;
     flex-direction: column;
+    justify-content: flex-start;
   }
 
   .app-shell.in-game .action-panel {
-    height: 100%;
+    height: auto;
+    max-height: 100%;
     min-height: 0;
     display: flex;
     flex-direction: column;
@@ -3234,8 +3268,8 @@ button:not(:disabled):active {
   }
 
   .app-shell.in-game .game-log {
-    flex: 1 0 auto;
-    min-height: 112px;
+    flex: 0 1 auto;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     padding-top: 8px;
@@ -3247,9 +3281,9 @@ button:not(:disabled):active {
   }
 
   .app-shell.in-game .game-log .log-entries {
-    flex: 1 1 auto;
-    min-height: 92px;
-    max-height: clamp(132px, 22dvh, 178px);
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: none;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
@@ -3364,10 +3398,8 @@ button:not(:disabled):active {
   }
 
   .action-panel .game-log .log-entries {
-    max-height: 176px;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior: contain;
+    max-height: none;
+    overflow: visible;
   }
 
   .action-panel .game-log.is-collapsed .log-entries {
@@ -3605,14 +3637,9 @@ button:not(:disabled):active {
   }
   .app-shell.in-game .game-log {
     padding-top: 6px;
-    min-height: 98px;
   }
   .app-shell.in-game .game-log-header {
     margin-bottom: 5px;
-  }
-  .app-shell.in-game .game-log .log-entries {
-    min-height: 76px;
-    max-height: clamp(110px, 21dvh, 150px);
   }
 }
 

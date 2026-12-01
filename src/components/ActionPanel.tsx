@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import {
   Dices,
   Sparkles,
@@ -152,6 +152,10 @@ export const ActionPanel: React.FC<Props> = ({
   const [selectedTargetId, setSelectedTargetId] = useState<string>('');
   const [logCollapsed, setLogCollapsed] = useState(false);
   const [logFilter, setLogFilter] = useState<'all' | 'combat' | 'cards'>('all');
+  const actionPanelRef = useRef<HTMLDivElement | null>(null);
+  const controlsBoxRef = useRef<HTMLDivElement | null>(null);
+  const logSectionRef = useRef<HTMLDivElement | null>(null);
+  const logEntriesRef = useRef<HTMLDivElement | null>(null);
   const effectiveTargetId =
     attackTargets.some((x) => x.id === selectedTargetId)
       ? selectedTargetId
@@ -200,6 +204,147 @@ export const ActionPanel: React.FC<Props> = ({
   });
   const recentLogs = filteredLogs.slice(0, 6);
   const visibleLogs = logCollapsed ? state.logs.slice(0, 1) : recentLogs;
+  const visibleLogsSig = visibleLogs.map((entry) => entry.id).join(',');
+
+  // Dynamically size .log-entries on desktop (>= 900px) so the sidebar shrink-wraps
+  // content in real time and never slices a log item horizontally in half when scrolling.
+  useLayoutEffect(() => {
+    const panelEl = actionPanelRef.current;
+    const logSectionEl = logSectionRef.current;
+    const entriesEl = logEntriesRef.current;
+    if (!panelEl || !logSectionEl || !entriesEl) return;
+
+    const recomputeLogSnap = () => {
+      if (logCollapsed || window.innerWidth < 900) {
+        entriesEl.style.maxHeight = '';
+        return;
+      }
+
+      const colEl = panelEl.parentElement;
+      if (!colEl) return;
+      const colHeight = colEl.clientHeight;
+      if (colHeight <= 0) return;
+
+      const panelCs = window.getComputedStyle(panelEl);
+      const panelPadY =
+        (parseFloat(panelCs.paddingTop) || 0) +
+        (parseFloat(panelCs.paddingBottom) || 0) +
+        (parseFloat(panelCs.borderTopWidth) || 0) +
+        (parseFloat(panelCs.borderBottomWidth) || 0);
+      const panelGap = parseFloat(panelCs.rowGap || panelCs.gap) || 0;
+
+      const panelChildren = Array.from(panelEl.children) as HTMLElement[];
+      let otherChildrenHeight = 0;
+      for (const child of panelChildren) {
+        if (child === logSectionEl) continue;
+        otherChildrenHeight += child.getBoundingClientRect().height;
+      }
+      const gapsTotal = Math.max(0, panelChildren.length - 1) * panelGap;
+
+      const logCs = window.getComputedStyle(logSectionEl);
+      const logChromeY =
+        (parseFloat(logCs.paddingTop) || 0) +
+        (parseFloat(logCs.paddingBottom) || 0) +
+        (parseFloat(logCs.borderTopWidth) || 0) +
+        (parseFloat(logCs.borderBottomWidth) || 0);
+
+      let logOtherHeight = 0;
+      for (const child of Array.from(logSectionEl.children) as HTMLElement[]) {
+        if (child === entriesEl) continue;
+        const cCs = window.getComputedStyle(child);
+        logOtherHeight +=
+          child.getBoundingClientRect().height +
+          (parseFloat(cCs.marginTop) || 0) +
+          (parseFloat(cCs.marginBottom) || 0);
+      }
+
+      const availableForEntries = Math.floor(
+        colHeight -
+          panelPadY -
+          gapsTotal -
+          otherChildrenHeight -
+          logChromeY -
+          logOtherHeight -
+          2
+      );
+
+      // Reset before measuring natural heights without artificial clipping
+      entriesEl.style.maxHeight = '';
+
+      const measureCumulative = () => {
+        const items = Array.from(entriesEl.querySelectorAll<HTMLElement>('.log-item'));
+        if (items.length === 0) return { total: 0, cumulative: [] as number[] };
+        const entriesCs = window.getComputedStyle(entriesEl);
+        const itemGap = parseFloat(entriesCs.rowGap || entriesCs.gap) || 6;
+        let total = 0;
+        const cumulative: number[] = [];
+        for (let i = 0; i < items.length; i++) {
+          const h = Math.ceil(items[i].getBoundingClientRect().height);
+          total += (i > 0 ? itemGap : 0) + h;
+          cumulative.push(total);
+        }
+        return { total, cumulative };
+      };
+
+      const pickSnappedHeight = (cumulative: number[]) => {
+        let snapped = 0;
+        for (const ch of cumulative) {
+          if (ch <= availableForEntries) {
+            snapped = ch;
+          } else {
+            break;
+          }
+        }
+        // Keep at least 2 complete log items (or all if <= 2) visible on ultra-short screens
+        const minReadable = cumulative[Math.min(1, cumulative.length - 1)];
+        return Math.max(snapped, minReadable);
+      };
+
+      const first = measureCumulative();
+      if (first.cumulative.length === 0 || first.total <= availableForEntries) {
+        return;
+      }
+
+      const widthBefore = entriesEl.clientWidth;
+      entriesEl.style.maxHeight = `${pickSnappedHeight(first.cumulative)}px`;
+
+      // If enabling scroll narrowed clientWidth (scrollbar appeared) and wrapped text, re-snap once
+      if (entriesEl.clientWidth !== widthBefore) {
+        const second = measureCumulative();
+        if (second.cumulative.length > 0) {
+          if (second.total <= availableForEntries) {
+            entriesEl.style.maxHeight = '';
+          } else {
+            entriesEl.style.maxHeight = `${pickSnappedHeight(second.cumulative)}px`;
+          }
+        }
+      }
+    };
+
+    recomputeLogSnap();
+
+    const ro = new ResizeObserver(() => recomputeLogSnap());
+    if (panelEl.parentElement) ro.observe(panelEl.parentElement);
+    if (controlsBoxRef.current) ro.observe(controlsBoxRef.current);
+    window.addEventListener('resize', recomputeLogSnap);
+
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', recomputeLogSnap);
+    };
+  }, [
+    visibleLogsSig,
+    logCollapsed,
+    logFilter,
+    lang,
+    state.phase,
+    state.pending?.type,
+    state.lastDrawnCard?.uid,
+    state.hasDrawnCardThisTurn,
+    isMyTurn,
+    isSpectator,
+    attackTargets.length,
+  ]);
 
   const canUseAbilityNow = (() => {
     if (!current.isHuman || !current.alive || !current.revealed || current.abilityVoided) return false;
@@ -227,7 +372,10 @@ export const ActionPanel: React.FC<Props> = ({
   })();
 
   return (
-    <div className={`action-panel ${needsMyAction ? 'is-my-action' : ''} ${isSpectator ? 'is-spectator' : ''}`}>
+    <div
+      ref={actionPanelRef}
+      className={`action-panel ${needsMyAction ? 'is-my-action' : ''} ${isSpectator ? 'is-spectator' : ''}`}
+    >
       {isSpectator && (
         <div className="spectator-banner">
           <Eye size={14} />
@@ -289,7 +437,7 @@ export const ActionPanel: React.FC<Props> = ({
       )}
 
       {/* Interactive Controls */}
-      <div className="controls-box">
+      <div ref={controlsBoxRef} className="controls-box">
         {isPendingForHuman ? (
           <PendingControls
             lang={lang}
@@ -437,7 +585,7 @@ export const ActionPanel: React.FC<Props> = ({
       </div>
 
       {/* Game Log */}
-      <div className={`game-log ${logCollapsed ? 'is-collapsed' : ''}`}>
+      <div ref={logSectionRef} className={`game-log ${logCollapsed ? 'is-collapsed' : ''}`}>
         <div className="game-log-header">
           <h4>{t.battleLog}</h4>
           <button
@@ -487,7 +635,7 @@ export const ActionPanel: React.FC<Props> = ({
             </button>
           </div>
         )}
-        <div className="log-entries">
+        <div ref={logEntriesRef} className="log-entries">
           {visibleLogs.length === 0 ? (
             <div className="log-empty-hint">{t.noMatchingLogs}</div>
           ) : (
