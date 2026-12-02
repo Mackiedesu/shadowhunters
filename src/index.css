@@ -3169,6 +3169,7 @@ button:not(:disabled):active {
 .log-entries {
   max-height: none;
   overflow-y: auto;
+  overflow-anchor: none;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
   overscroll-behavior-y: contain;

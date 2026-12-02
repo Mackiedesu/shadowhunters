@@ -156,6 +156,8 @@ export const ActionPanel: React.FC<Props> = ({
   const controlsBoxRef = useRef<HTMLDivElement | null>(null);
   const logSectionRef = useRef<HTMLDivElement | null>(null);
   const logEntriesRef = useRef<HTMLDivElement | null>(null);
+  const isTouchingLogRef = useRef<boolean>(false);
+  const prevNewestLogIdRef = useRef<number>(0);
   const effectiveTargetId =
     attackTargets.some((x) => x.id === selectedTargetId)
       ? selectedTargetId
@@ -204,18 +206,19 @@ export const ActionPanel: React.FC<Props> = ({
   });
   const MAX_VISIBLE_LOG_ITEMS = 6;
   const visibleLogs = logCollapsed ? state.logs.slice(0, 1) : filteredLogs;
+  const newestVisibleLogId = visibleLogs[0]?.id ?? 0;
   const topVisibleSig = visibleLogs
     .slice(0, MAX_VISIBLE_LOG_ITEMS)
     .map((entry) => entry.id)
     .join(',');
   const visibleLogsSig = `${visibleLogs.length}:${topVisibleSig}`;
 
-  // Reset log scroll position when switching filter tabs
+  // Reset log scroll position when switching filter tabs or expanding log
   useEffect(() => {
     if (logEntriesRef.current) {
       logEntriesRef.current.scrollTop = 0;
     }
-  }, [logFilter]);
+  }, [logFilter, logCollapsed]);
 
   // Isolate vertical touch scrolling inside .log-entries on mobile/tablet WebViews:
   // swiping inside the log scrolls only the log (no scroll-chaining at top/bottom),
@@ -227,7 +230,12 @@ export const ActionPanel: React.FC<Props> = ({
     let lastY = 0;
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length !== 1) return;
+      isTouchingLogRef.current = true;
       lastY = e.touches[0].clientY;
+    };
+
+    const onTouchEnd = () => {
+      isTouchingLogRef.current = false;
     };
 
     const onTouchMove = (e: TouchEvent) => {
@@ -252,10 +260,15 @@ export const ActionPanel: React.FC<Props> = ({
 
     entriesEl.addEventListener('touchstart', onTouchStart, { passive: true });
     entriesEl.addEventListener('touchmove', onTouchMove, { passive: false });
+    entriesEl.addEventListener('touchend', onTouchEnd, { passive: true });
+    entriesEl.addEventListener('touchcancel', onTouchEnd, { passive: true });
 
     return () => {
+      isTouchingLogRef.current = false;
       entriesEl.removeEventListener('touchstart', onTouchStart);
       entriesEl.removeEventListener('touchmove', onTouchMove);
+      entriesEl.removeEventListener('touchend', onTouchEnd);
+      entriesEl.removeEventListener('touchcancel', onTouchEnd);
     };
   }, []);
 
@@ -263,18 +276,26 @@ export const ActionPanel: React.FC<Props> = ({
   // - At most 6 most-recent complete log items are shown at once (scroll up/down for older logs)
   // - The sidebar shrink-wraps content in real time
   // - No log item is ever sliced horizontally in half at the bottom edge
+  // - When a new log arrives (and user is not actively touch-dragging), auto-scroll to top
   useLayoutEffect(() => {
     const panelEl = actionPanelRef.current;
     const logSectionEl = logSectionRef.current;
     const entriesEl = logEntriesRef.current;
     if (!panelEl || !logSectionEl || !entriesEl) return;
 
-    const recomputeLogSnap = () => {
+    const hasNewTopLog =
+      newestVisibleLogId > 0 && newestVisibleLogId > prevNewestLogIdRef.current;
+    if (newestVisibleLogId > 0) {
+      prevNewestLogIdRef.current = newestVisibleLogId;
+    }
+
+    const recomputeLogSnap = (forceScrollTop = false) => {
       if (logCollapsed) {
         entriesEl.style.maxHeight = '';
         return;
       }
 
+      const prevScrollTop = entriesEl.scrollTop;
       const isDesktop = window.innerWidth >= 900;
 
       // Reset before measuring natural heights without artificial clipping
@@ -371,38 +392,56 @@ export const ActionPanel: React.FC<Props> = ({
       const topLimitHeight = first.cumulative[first.cumulative.length - 1];
       const needsScroll =
         first.totalCount > MAX_VISIBLE_LOG_ITEMS || topLimitHeight > availableForEntries;
-      if (!needsScroll) {
-        return;
+      if (needsScroll) {
+        const widthBefore = entriesEl.clientWidth;
+        const firstBudget = Math.min(availableForEntries, topLimitHeight);
+        entriesEl.style.maxHeight = `${pickSnappedHeight(first.cumulative, firstBudget)}px`;
+
+        // If enabling scroll narrowed clientWidth (scrollbar appeared) and wrapped text, re-snap once
+        if (entriesEl.clientWidth !== widthBefore) {
+          const second = measureTopCumulative();
+          if (second.cumulative.length > 0) {
+            const secondTopHeight = second.cumulative[second.cumulative.length - 1];
+            const secondBudget = Math.min(availableForEntries, secondTopHeight);
+            entriesEl.style.maxHeight = `${pickSnappedHeight(second.cumulative, secondBudget)}px`;
+          }
+        }
       }
 
-      const widthBefore = entriesEl.clientWidth;
-      const firstBudget = Math.min(availableForEntries, topLimitHeight);
-      entriesEl.style.maxHeight = `${pickSnappedHeight(first.cumulative, firstBudget)}px`;
-
-      // If enabling scroll narrowed clientWidth (scrollbar appeared) and wrapped text, re-snap once
-      if (entriesEl.clientWidth !== widthBefore) {
-        const second = measureTopCumulative();
-        if (second.cumulative.length > 0) {
-          const secondTopHeight = second.cumulative[second.cumulative.length - 1];
-          const secondBudget = Math.min(availableForEntries, secondTopHeight);
-          entriesEl.style.maxHeight = `${pickSnappedHeight(second.cumulative, secondBudget)}px`;
-        }
+      if (forceScrollTop) {
+        entriesEl.scrollTop = 0;
+      } else if (prevScrollTop > 0) {
+        entriesEl.scrollTop = prevScrollTop;
       }
     };
 
-    recomputeLogSnap();
+    const shouldAutoScrollTop = hasNewTopLog && !isTouchingLogRef.current;
+    recomputeLogSnap(shouldAutoScrollTop);
 
-    const ro = new ResizeObserver(() => recomputeLogSnap());
+    let rafId: number | null = null;
+    if (shouldAutoScrollTop) {
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        if (!isTouchingLogRef.current && logEntriesRef.current) {
+          logEntriesRef.current.scrollTop = 0;
+        }
+      });
+    }
+
+    const onResize = () => recomputeLogSnap(false);
+    const ro = new ResizeObserver(onResize);
     if (panelEl.parentElement) ro.observe(panelEl.parentElement);
     if (controlsBoxRef.current) ro.observe(controlsBoxRef.current);
-    window.addEventListener('resize', recomputeLogSnap);
+    window.addEventListener('resize', onResize);
 
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       ro.disconnect();
-      window.removeEventListener('resize', recomputeLogSnap);
+      window.removeEventListener('resize', onResize);
     };
   }, [
     visibleLogsSig,
+    newestVisibleLogId,
     logCollapsed,
     logFilter,
     lang,
