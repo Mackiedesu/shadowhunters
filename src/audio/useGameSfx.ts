@@ -23,6 +23,7 @@ export function useGameSfx({
   const prevCanActRef = useRef<boolean>(false);
   const lastLogIdRef = useRef<number>(0);
   const prevTimerRef = useRef<number | null>(null);
+  const firstGunshotPlayedRef = useRef<boolean>(false);
 
   // Lobby join / leave doorbell SFX
   useEffect(() => {
@@ -70,6 +71,7 @@ export function useGameSfx({
       prevGameStateRef.current = null;
       prevCanActRef.current = false;
       lastLogIdRef.current = 0;
+      firstGunshotPlayedRef.current = false;
       return;
     }
 
@@ -83,6 +85,7 @@ export function useGameSfx({
       prevGameStateRef.current = gameState;
       prevCanActRef.current = canIActNow;
       lastLogIdRef.current = maxLogId;
+      firstGunshotPlayedRef.current = false;
 
       if (gameState.turnNumber <= 1 && gameState.logs.length <= 4 && gameState.phase !== 'game_over') {
         soundManager.play('game_start');
@@ -251,7 +254,12 @@ export function useGameSfx({
     } else if (attackMissed && maxDmgTaken === 0) {
       soundManager.play('attack_miss', offset);
     } else if (isHandgunAttackHit) {
-      soundManager.play('handgun_hit', offset);
+      if (!firstGunshotPlayedRef.current) {
+        firstGunshotPlayedRef.current = true;
+        soundManager.play('first_gunshot', offset);
+      } else {
+        soundManager.play('handgun_hit', offset);
+      }
     } else if (maxDmgTaken >= 3) {
       soundManager.play('attack_heavy', offset);
     } else if (maxDmgTaken > 0) {

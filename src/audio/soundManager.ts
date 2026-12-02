@@ -140,7 +140,7 @@ class SoundManager {
     };
   }
 
-  private triggerDucking() {
+  private triggerDucking(durationMs = 1150) {
     if (this.duckCallbacks.size === 0 || typeof window === 'undefined') return;
     for (const cb of this.duckCallbacks) cb(true);
     if (this.duckRestoreTimer !== null) {
@@ -149,7 +149,7 @@ class SoundManager {
     this.duckRestoreTimer = window.setTimeout(() => {
       this.duckRestoreTimer = null;
       for (const cb of this.duckCallbacks) cb(false);
-    }, 1150);
+    }, durationMs);
   }
 
   public play(id: SfxId, delayMs = 0) {
@@ -196,19 +196,28 @@ class SoundManager {
 
   private dispatchBuffer(ctx: AudioContext, id: SfxId, url: string) {
     const meta = SFX_META[id];
+
+    const playWithDuck = (buf: AudioBuffer) => {
+      if (meta.duckBgm) {
+        const durationMs = Math.max(1150, Math.round(buf.duration * 1000) + 150);
+        this.triggerDucking(durationMs);
+      }
+      this.playBuffer(ctx, buf, meta.volume, meta.jitterPitch);
+    };
+
+    const cached = this.bufferCache.get(url);
+    if (cached) {
+      playWithDuck(cached);
+      return;
+    }
+
     if (meta.duckBgm) {
       this.triggerDucking();
     }
 
-    const cached = this.bufferCache.get(url);
-    if (cached) {
-      this.playBuffer(ctx, cached, meta.volume, meta.jitterPitch);
-      return;
-    }
-
     void this.loadBuffer(ctx, url).then((buf) => {
       if (buf && !this.muted) {
-        this.playBuffer(ctx, buf, meta.volume, meta.jitterPitch);
+        playWithDuck(buf);
       }
     });
   }

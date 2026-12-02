@@ -24,6 +24,7 @@ export type SfxId =
   // Group D: Combat, Damage & Healing
   | 'attack_hit'
   | 'attack_heavy'
+  | 'first_gunshot'
   | 'handgun_hit'
   | 'attack_miss'
   | 'shield_block'
@@ -70,6 +71,7 @@ export const SFX_META: Record<SfxId, SfxMeta> = {
 
   attack_hit: { volume: 0.52, cooldownMs: 110, jitterPitch: true },
   attack_heavy: { volume: 0.62, cooldownMs: 140, jitterPitch: true, duckBgm: true },
+  first_gunshot: { volume: 0.72, cooldownMs: 500, duckBgm: true },
   handgun_hit: { volume: 0.62, cooldownMs: 140, jitterPitch: true },
   attack_miss: { volume: 0.4, cooldownMs: 120, jitterPitch: true },
   shield_block: { volume: 0.52, cooldownMs: 140 },
