@@ -157,6 +157,10 @@ export const ActionPanel: React.FC<Props> = ({
   const logSectionRef = useRef<HTMLDivElement | null>(null);
   const logEntriesRef = useRef<HTMLDivElement | null>(null);
   const isTouchingLogRef = useRef<boolean>(false);
+  const isAtTopRef = useRef<boolean>(true);
+  const readingAnchorRef = useRef<{ id: number; offsetTop: number } | null>(null);
+  const suppressScrollTrackRef = useRef<boolean>(false);
+  const prevScrollHeightRef = useRef<number>(0);
   const prevNewestLogIdRef = useRef<number>(0);
   const effectiveTargetId =
     attackTargets.some((x) => x.id === selectedTargetId)
@@ -215,17 +219,45 @@ export const ActionPanel: React.FC<Props> = ({
 
   // Reset log scroll position when switching filter tabs or expanding log
   useEffect(() => {
+    isAtTopRef.current = true;
+    readingAnchorRef.current = null;
     if (logEntriesRef.current) {
       logEntriesRef.current.scrollTop = 0;
     }
   }, [logFilter, logCollapsed]);
 
-  // Isolate vertical touch scrolling inside .log-entries on mobile/tablet WebViews:
-  // swiping inside the log scrolls only the log (no scroll-chaining at top/bottom),
-  // while swiping outside the log scrolls the page normally.
+  // Track user scroll reading position + isolate vertical touch scrolling inside .log-entries:
+  // - If user is at/near the top (<= 12px), new logs stay pinned cleanly at top.
+  // - If user scrolled down to read older logs, keep their exact reading anchor in place.
+  // - On mobile/tablet WebViews, swiping inside the log scrolls only the log without chaining.
   useEffect(() => {
     const entriesEl = logEntriesRef.current;
     if (!entriesEl) return;
+
+    const onScroll = () => {
+      if (suppressScrollTrackRef.current) return;
+      const atTop = entriesEl.scrollTop <= 12;
+      isAtTopRef.current = atTop;
+      if (atTop) {
+        readingAnchorRef.current = null;
+        return;
+      }
+      const entriesTop = entriesEl.getBoundingClientRect().top;
+      const items = entriesEl.querySelectorAll<HTMLElement>('.log-item');
+      for (const item of items) {
+        const rect = item.getBoundingClientRect();
+        if (rect.bottom > entriesTop + 2) {
+          const id = Number(item.dataset.logId || 0);
+          if (id > 0) {
+            readingAnchorRef.current = {
+              id,
+              offsetTop: rect.top - entriesTop,
+            };
+          }
+          break;
+        }
+      }
+    };
 
     let lastY = 0;
     const onTouchStart = (e: TouchEvent) => {
@@ -258,6 +290,7 @@ export const ActionPanel: React.FC<Props> = ({
       e.stopPropagation();
     };
 
+    entriesEl.addEventListener('scroll', onScroll, { passive: true });
     entriesEl.addEventListener('touchstart', onTouchStart, { passive: true });
     entriesEl.addEventListener('touchmove', onTouchMove, { passive: false });
     entriesEl.addEventListener('touchend', onTouchEnd, { passive: true });
@@ -265,6 +298,7 @@ export const ActionPanel: React.FC<Props> = ({
 
     return () => {
       isTouchingLogRef.current = false;
+      entriesEl.removeEventListener('scroll', onScroll);
       entriesEl.removeEventListener('touchstart', onTouchStart);
       entriesEl.removeEventListener('touchmove', onTouchMove);
       entriesEl.removeEventListener('touchend', onTouchEnd);
@@ -276,7 +310,8 @@ export const ActionPanel: React.FC<Props> = ({
   // - At most 6 most-recent complete log items are shown at once (scroll up/down for older logs)
   // - The sidebar shrink-wraps content in real time
   // - No log item is ever sliced horizontally in half at the bottom edge
-  // - When a new log arrives (and user is not actively touch-dragging), auto-scroll to top
+  // - When user is at top, new logs stay pinned cleanly at scrollTop = 0
+  // - When user is scrolled down reading older logs, keep exact reading position without jumping
   useLayoutEffect(() => {
     const panelEl = actionPanelRef.current;
     const logSectionEl = logSectionRef.current;
@@ -289,13 +324,17 @@ export const ActionPanel: React.FC<Props> = ({
       prevNewestLogIdRef.current = newestVisibleLogId;
     }
 
-    const recomputeLogSnap = (forceScrollTop = false) => {
+    let releaseRafId: number | null = null;
+
+    const recomputeLogSnap = (pinToTop: boolean) => {
       if (logCollapsed) {
         entriesEl.style.maxHeight = '';
         return;
       }
 
+      suppressScrollTrackRef.current = true;
       const prevScrollTop = entriesEl.scrollTop;
+      const savedAnchor = readingAnchorRef.current;
       const isDesktop = window.innerWidth >= 900;
 
       // Reset before measuring natural heights without artificial clipping
@@ -335,9 +374,15 @@ export const ActionPanel: React.FC<Props> = ({
       let availableForEntries = Infinity;
       if (isDesktop) {
         const colEl = panelEl.parentElement;
-        if (!colEl) return;
+        if (!colEl) {
+          suppressScrollTrackRef.current = false;
+          return;
+        }
         const colHeight = colEl.clientHeight;
-        if (colHeight <= 0) return;
+        if (colHeight <= 0) {
+          suppressScrollTrackRef.current = false;
+          return;
+        }
 
         const panelCs = window.getComputedStyle(panelEl);
         const panelPadY =
@@ -387,7 +432,10 @@ export const ActionPanel: React.FC<Props> = ({
       }
 
       const first = measureTopCumulative();
-      if (first.cumulative.length === 0) return;
+      if (first.cumulative.length === 0) {
+        suppressScrollTrackRef.current = false;
+        return;
+      }
 
       const topLimitHeight = first.cumulative[first.cumulative.length - 1];
       const needsScroll =
@@ -408,34 +456,65 @@ export const ActionPanel: React.FC<Props> = ({
         }
       }
 
-      if (forceScrollTop) {
+      if (pinToTop) {
         entriesEl.scrollTop = 0;
-      } else if (prevScrollTop > 0) {
+        readingAnchorRef.current = null;
+      } else {
         entriesEl.scrollTop = prevScrollTop;
+        let anchored = false;
+        if (savedAnchor) {
+          const anchorEl = entriesEl.querySelector<HTMLElement>(
+            `.log-item[data-log-id="${savedAnchor.id}"]`
+          );
+          if (anchorEl) {
+            const entriesTop = entriesEl.getBoundingClientRect().top;
+            const curOffset = anchorEl.getBoundingClientRect().top - entriesTop;
+            const delta = curOffset - savedAnchor.offsetTop;
+            if (Math.abs(delta) > 0.5) {
+              entriesEl.scrollTop = Math.max(0, entriesEl.scrollTop + delta);
+            }
+            anchored = true;
+          }
+        }
+        // Fallback if user scrolled just before onScroll fired (before readingAnchorRef was populated)
+        if (!anchored && hasNewTopLog && prevScrollHeightRef.current > 0) {
+          const heightDelta = entriesEl.scrollHeight - prevScrollHeightRef.current;
+          if (heightDelta > 0) {
+            entriesEl.scrollTop = Math.max(0, prevScrollTop + heightDelta);
+          }
+        }
       }
-    };
 
-    const shouldAutoScrollTop = hasNewTopLog && !isTouchingLogRef.current;
-    recomputeLogSnap(shouldAutoScrollTop);
+      prevScrollHeightRef.current = entriesEl.scrollHeight;
 
-    let rafId: number | null = null;
-    if (shouldAutoScrollTop) {
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        if (!isTouchingLogRef.current && logEntriesRef.current) {
+      if (releaseRafId !== null) window.cancelAnimationFrame(releaseRafId);
+      releaseRafId = window.requestAnimationFrame(() => {
+        releaseRafId = null;
+        if (pinToTop && hasNewTopLog && !isTouchingLogRef.current && logEntriesRef.current) {
           logEntriesRef.current.scrollTop = 0;
         }
+        suppressScrollTrackRef.current = false;
       });
-    }
+    };
 
-    const onResize = () => recomputeLogSnap(false);
+    // Always cross-check live entriesEl.scrollTop in addition to isAtTopRef so a wheel/touch
+    // scroll arriving milliseconds before a new log (before onScroll fires) never jumps to top.
+    const liveAtTop = entriesEl.scrollTop <= 12;
+    if (!liveAtTop) {
+      isAtTopRef.current = false;
+    }
+    const shouldPinTop = isAtTopRef.current && liveAtTop && !isTouchingLogRef.current;
+    recomputeLogSnap(shouldPinTop);
+
+    const onResize = () => recomputeLogSnap(isAtTopRef.current && entriesEl.scrollTop <= 12);
     const ro = new ResizeObserver(onResize);
     if (panelEl.parentElement) ro.observe(panelEl.parentElement);
     if (controlsBoxRef.current) ro.observe(controlsBoxRef.current);
     window.addEventListener('resize', onResize);
 
     return () => {
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (releaseRafId !== null) window.cancelAnimationFrame(releaseRafId);
+      suppressScrollTrackRef.current = false;
       ro.disconnect();
       window.removeEventListener('resize', onResize);
     };
@@ -750,6 +829,7 @@ export const ActionPanel: React.FC<Props> = ({
             visibleLogs.map((entry) => (
               <div
                 key={entry.id}
+                data-log-id={entry.id}
                 className={`log-item log-${entry.tone} ${logCollapsed ? 'log-latest-animate' : ''}`}
               >
                 <span className="log-turn">[T{entry.turn}]</span>{' '}
