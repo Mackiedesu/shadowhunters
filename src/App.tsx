@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { soundManager } from './audio/soundManager';
 import { useGameSfx } from './audio/useGameSfx';
 import { ActionPanel } from './components/ActionPanel';
+import { BattleLogPanel } from './components/BattleLogPanel';
 import { CardReferenceModal } from './components/CardReferenceModal';
 import { DeckRail } from './components/DeckRail';
 import { DiceTray } from './components/DiceTray';
@@ -748,6 +749,11 @@ export function App() {
             }
             onKillLoot={(cardUid) => dispatchAction({ type: 'kill_loot', cardUid })}
             onDismissPassGate={() => dispatchAction({ type: 'dismiss_pass_gate' })}
+            onZoomImage={openZoom}
+          />
+          <BattleLogPanel
+            lang={lang}
+            logs={gameState.logs}
             onZoomImage={openZoom}
           />
         </section>

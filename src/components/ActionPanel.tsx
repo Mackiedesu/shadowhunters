@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Dices,
   Sparkles,
@@ -8,23 +8,10 @@ import {
   Zap,
   Heart,
   ShieldAlert,
-  ChevronUp,
-  ChevronDown,
 } from 'lucide-react';
-import {
-  AREAS,
-  AREA_LIST,
-  BLACK_CARD_TEMPLATES,
-  HERMIT_CARD_TEMPLATES,
-  WHITE_CARD_TEMPLATES,
-  type CardTemplate,
-} from '../data/cards';
+import { AREAS, AREA_LIST } from '../data/cards';
 import { TRANSLATIONS, type Lang } from '../i18n/translations';
-import {
-  getAreaDesc,
-  getCardDesc,
-  translateLogText,
-} from '../i18n/cardTranslations';
+import { getAreaDesc, getCardDesc } from '../i18n/cardTranslations';
 import {
   doesHermitCardMatch,
   getAttackRangeTargets,
@@ -32,57 +19,6 @@ import {
   hasEquipment,
 } from '../engine/gameEngine';
 import type { AreaId, DeckType, GameState } from '../types/game';
-
-const ALL_CARDS_BY_NAME: CardTemplate[] = [
-  ...BLACK_CARD_TEMPLATES,
-  ...WHITE_CARD_TEMPLATES,
-  ...HERMIT_CARD_TEMPLATES,
-].sort((a, b) => b.name.length - a.name.length);
-
-const CARD_BY_LOWER = new Map<string, CardTemplate>(
-  ALL_CARDS_BY_NAME.map((c) => [c.name.toLowerCase(), c])
-);
-
-const CARD_NAME_REGEX = new RegExp(
-  `(${ALL_CARDS_BY_NAME.map((c) =>
-    c.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  ).join('|')})(?![A-Za-z0-9])`,
-  'gi'
-);
-
-function renderLogText(
-  text: string,
-  lang: Lang,
-  onSelectCard: (card: CardTemplate) => void
-): React.ReactNode {
-  const translated = translateLogText(text, lang);
-  const parts: React.ReactNode[] = [];
-  let lastIdx = 0;
-  CARD_NAME_REGEX.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = CARD_NAME_REGEX.exec(translated)) !== null) {
-    const start = m.index;
-    const prevChar = start > 0 ? translated[start - 1] : ' ';
-    if (/[A-Za-z0-9]/.test(prevChar)) continue;
-    const card = CARD_BY_LOWER.get(m[0].toLowerCase());
-    if (!card) continue;
-    if (start > lastIdx) parts.push(translated.slice(lastIdx, start));
-    parts.push(
-      <button
-        type="button"
-        key={`${start}_${card.id}`}
-        className={`log-card-link ${card.deck}`}
-        onClick={() => onSelectCard(card)}
-        title={getCardDesc(card.id, card.description, lang)}
-      >
-        {m[0]}
-      </button>
-    );
-    lastIdx = start + m[0].length;
-  }
-  if (lastIdx < translated.length) parts.push(translated.slice(lastIdx));
-  return parts.length > 0 ? parts : translated;
-}
 
 interface Props {
   lang: Lang;
@@ -150,19 +86,6 @@ export const ActionPanel: React.FC<Props> = ({
   const attackTargets =
     state.turnNumber === 1 ? [] : getAttackRangeTargets(state, current.id);
   const [selectedTargetId, setSelectedTargetId] = useState<string>('');
-  const [logCollapsed, setLogCollapsed] = useState(false);
-  const [logFilter, setLogFilter] = useState<'all' | 'combat' | 'cards'>('all');
-  const actionPanelRef = useRef<HTMLDivElement | null>(null);
-  const controlsBoxRef = useRef<HTMLDivElement | null>(null);
-  const logSectionRef = useRef<HTMLDivElement | null>(null);
-  const logEntriesRef = useRef<HTMLDivElement | null>(null);
-  const isTouchingLogRef = useRef<boolean>(false);
-  const isAtTopRef = useRef<boolean>(true);
-  const readingAnchorRef = useRef<{ id: number; offsetTop: number } | null>(null);
-  const suppressScrollTrackRef = useRef<boolean>(false);
-  const lastUserInputAtRef = useRef<number>(0);
-  const prevScrollHeightRef = useRef<number>(0);
-  const prevNewestLogIdRef = useRef<number>(0);
   const effectiveTargetId =
     attackTargets.some((x) => x.id === selectedTargetId)
       ? selectedTargetId
@@ -202,358 +125,6 @@ export const ActionPanel: React.FC<Props> = ({
     state.phase !== 'game_over' &&
     (isPendingForHuman || (!state.pending && isMyTurn));
 
-  const filteredLogs = state.logs.filter((entry) => {
-    if (logFilter === 'all') return true;
-    if (logFilter === 'combat') {
-      return entry.tone === 'combat' || entry.tone === 'heal' || entry.tone === 'death';
-    }
-    return entry.tone === 'card' || entry.tone === 'reveal';
-  });
-  const MAX_VISIBLE_LOG_ITEMS = 6;
-  const visibleLogs = logCollapsed ? state.logs.slice(0, 1) : filteredLogs;
-  const newestVisibleLogId = visibleLogs[0]?.id ?? 0;
-  const topVisibleSig = visibleLogs
-    .slice(0, MAX_VISIBLE_LOG_ITEMS)
-    .map((entry) => entry.id)
-    .join(',');
-  const visibleLogsSig = `${visibleLogs.length}:${topVisibleSig}`;
-
-  // Reset log scroll position when switching filter tabs or expanding log
-  useEffect(() => {
-    isAtTopRef.current = true;
-    readingAnchorRef.current = null;
-    if (logEntriesRef.current) {
-      logEntriesRef.current.scrollTop = 0;
-    }
-  }, [logFilter, logCollapsed]);
-
-  // Track user scroll reading position + isolate vertical touch scrolling inside .log-entries:
-  // - If user is at/near the top (<= 12px), new logs stay pinned cleanly at top.
-  // - If user scrolled down to read older logs, keep their exact reading anchor in place.
-  // - On mobile/tablet WebViews, swiping inside the log scrolls only the log without chaining.
-  useEffect(() => {
-    const entriesEl = logEntriesRef.current;
-    if (!entriesEl) return;
-
-    const TOP_THRESHOLD = 16;
-
-    const markUserInput = () => {
-      lastUserInputAtRef.current = performance.now();
-    };
-
-    const onScroll = () => {
-      if (suppressScrollTrackRef.current) return;
-      const atTop = entriesEl.scrollTop <= TOP_THRESHOLD;
-      isAtTopRef.current = atTop;
-      if (atTop) {
-        readingAnchorRef.current = null;
-        return;
-      }
-      const entriesTop = entriesEl.getBoundingClientRect().top;
-      const items = entriesEl.querySelectorAll<HTMLElement>('.log-item');
-      for (const item of items) {
-        const rect = item.getBoundingClientRect();
-        if (rect.bottom > entriesTop + 2) {
-          const id = Number(item.dataset.logId || 0);
-          if (id > 0) {
-            readingAnchorRef.current = {
-              id,
-              offsetTop: rect.top - entriesTop,
-            };
-          }
-          break;
-        }
-      }
-    };
-
-    let lastY = 0;
-    const onTouchStart = (e: TouchEvent) => {
-      if (e.touches.length !== 1) return;
-      markUserInput();
-      isTouchingLogRef.current = true;
-      lastY = e.touches[0].clientY;
-    };
-
-    const onTouchEnd = () => {
-      markUserInput();
-      isTouchingLogRef.current = false;
-    };
-
-    const onTouchMove = (e: TouchEvent) => {
-      if (e.touches.length !== 1) return;
-      markUserInput();
-      const canScroll = entriesEl.scrollHeight > entriesEl.clientHeight + 1;
-      if (!canScroll) return;
-
-      const curY = e.touches[0].clientY;
-      const deltaY = curY - lastY;
-      lastY = curY;
-
-      const atTop = entriesEl.scrollTop <= 0;
-      const atBottom =
-        entriesEl.scrollTop + entriesEl.clientHeight >= entriesEl.scrollHeight - 1;
-
-      if ((atTop && deltaY > 0) || (atBottom && deltaY < 0)) {
-        // Prevent overscroll chaining to the outer page at top/bottom of log
-        e.preventDefault();
-      }
-      e.stopPropagation();
-    };
-
-    entriesEl.addEventListener('scroll', onScroll, { passive: true });
-    entriesEl.addEventListener('wheel', markUserInput, { passive: true });
-    entriesEl.addEventListener('pointerdown', markUserInput, { passive: true });
-    entriesEl.addEventListener('touchstart', onTouchStart, { passive: true });
-    entriesEl.addEventListener('touchmove', onTouchMove, { passive: false });
-    entriesEl.addEventListener('touchend', onTouchEnd, { passive: true });
-    entriesEl.addEventListener('touchcancel', onTouchEnd, { passive: true });
-
-    return () => {
-      isTouchingLogRef.current = false;
-      entriesEl.removeEventListener('scroll', onScroll);
-      entriesEl.removeEventListener('wheel', markUserInput);
-      entriesEl.removeEventListener('pointerdown', markUserInput);
-      entriesEl.removeEventListener('touchstart', onTouchStart);
-      entriesEl.removeEventListener('touchmove', onTouchMove);
-      entriesEl.removeEventListener('touchend', onTouchEnd);
-      entriesEl.removeEventListener('touchcancel', onTouchEnd);
-    };
-  }, []);
-
-  // Dynamically size .log-entries on both desktop & mobile so:
-  // - At most 6 most-recent complete log items are shown at once (scroll up/down for older logs)
-  // - The sidebar shrink-wraps content in real time
-  // - No log item is ever sliced horizontally in half at the bottom edge
-  // - When user is at top, new logs stay pinned cleanly at scrollTop = 0
-  // - When user is scrolled down reading older logs, keep exact reading position without jumping
-  useLayoutEffect(() => {
-    const panelEl = actionPanelRef.current;
-    const logSectionEl = logSectionRef.current;
-    const entriesEl = logEntriesRef.current;
-    if (!panelEl || !logSectionEl || !entriesEl) return;
-
-    const hasNewTopLog =
-      newestVisibleLogId > 0 && newestVisibleLogId > prevNewestLogIdRef.current;
-    if (newestVisibleLogId > 0) {
-      prevNewestLogIdRef.current = newestVisibleLogId;
-    }
-
-    let releaseRafId: number | null = null;
-
-    const recomputeLogSnap = (pinToTop: boolean) => {
-      if (logCollapsed) {
-        entriesEl.style.maxHeight = '';
-        return;
-      }
-
-      suppressScrollTrackRef.current = true;
-      const prevScrollTop = entriesEl.scrollTop;
-      const savedAnchor = readingAnchorRef.current;
-      const isDesktop = window.innerWidth >= 900;
-
-      // Reset before measuring natural heights without artificial clipping
-      entriesEl.style.maxHeight = '';
-
-      const measureTopCumulative = () => {
-        const items = Array.from(entriesEl.querySelectorAll<HTMLElement>('.log-item'));
-        const totalCount = items.length;
-        if (totalCount === 0) return { totalCount: 0, cumulative: [] as number[] };
-        const entriesCs = window.getComputedStyle(entriesEl);
-        const itemGap = parseFloat(entriesCs.rowGap || entriesCs.gap) || 6;
-        const limit = Math.min(MAX_VISIBLE_LOG_ITEMS, totalCount);
-        let acc = 0;
-        const cumulative: number[] = [];
-        for (let i = 0; i < limit; i++) {
-          const h = Math.ceil(items[i].getBoundingClientRect().height);
-          acc += (i > 0 ? itemGap : 0) + h;
-          cumulative.push(acc);
-        }
-        return { totalCount, cumulative };
-      };
-
-      const pickSnappedHeight = (cumulative: number[], budget: number) => {
-        let snapped = 0;
-        for (const ch of cumulative) {
-          if (ch <= budget) {
-            snapped = ch;
-          } else {
-            break;
-          }
-        }
-        // Keep at least 2 complete log items (or all if <= 2) visible on ultra-short screens
-        const minReadable = cumulative[Math.min(1, cumulative.length - 1)];
-        return Math.max(snapped, minReadable);
-      };
-
-      let availableForEntries = Infinity;
-      if (isDesktop) {
-        const colEl = panelEl.parentElement;
-        if (!colEl) {
-          suppressScrollTrackRef.current = false;
-          return;
-        }
-        const colHeight = colEl.clientHeight;
-        if (colHeight <= 0) {
-          suppressScrollTrackRef.current = false;
-          return;
-        }
-
-        const panelCs = window.getComputedStyle(panelEl);
-        const panelPadY =
-          (parseFloat(panelCs.paddingTop) || 0) +
-          (parseFloat(panelCs.paddingBottom) || 0) +
-          (parseFloat(panelCs.borderTopWidth) || 0) +
-          (parseFloat(panelCs.borderBottomWidth) || 0);
-        const panelGap = parseFloat(panelCs.rowGap || panelCs.gap) || 0;
-
-        const panelChildren = Array.from(panelEl.children) as HTMLElement[];
-        let otherChildrenHeight = 0;
-        for (const child of panelChildren) {
-          if (child === logSectionEl) continue;
-          otherChildrenHeight += child.getBoundingClientRect().height;
-        }
-        const gapsTotal = Math.max(0, panelChildren.length - 1) * panelGap;
-
-        const logCs = window.getComputedStyle(logSectionEl);
-        const logChromeY =
-          (parseFloat(logCs.paddingTop) || 0) +
-          (parseFloat(logCs.paddingBottom) || 0) +
-          (parseFloat(logCs.borderTopWidth) || 0) +
-          (parseFloat(logCs.borderBottomWidth) || 0);
-
-        let logOtherHeight = 0;
-        for (const child of Array.from(logSectionEl.children) as HTMLElement[]) {
-          if (child === entriesEl) continue;
-          const cCs = window.getComputedStyle(child);
-          logOtherHeight +=
-            child.getBoundingClientRect().height +
-            (parseFloat(cCs.marginTop) || 0) +
-            (parseFloat(cCs.marginBottom) || 0);
-        }
-
-        availableForEntries = Math.floor(
-          colHeight -
-            panelPadY -
-            gapsTotal -
-            otherChildrenHeight -
-            logChromeY -
-            logOtherHeight -
-            2
-        );
-      } else {
-        // Mobile / tablet portrait: allow up to 6 complete items, bounded on ultra-short landscape phones
-        availableForEntries = Math.max(160, Math.floor(window.innerHeight * 0.44));
-      }
-
-      const first = measureTopCumulative();
-      if (first.cumulative.length === 0) {
-        suppressScrollTrackRef.current = false;
-        return;
-      }
-
-      const topLimitHeight = first.cumulative[first.cumulative.length - 1];
-      const needsScroll =
-        first.totalCount > MAX_VISIBLE_LOG_ITEMS || topLimitHeight > availableForEntries;
-      if (needsScroll) {
-        const widthBefore = entriesEl.clientWidth;
-        const firstBudget = Math.min(availableForEntries, topLimitHeight);
-        entriesEl.style.maxHeight = `${pickSnappedHeight(first.cumulative, firstBudget)}px`;
-
-        // If enabling scroll narrowed clientWidth (scrollbar appeared) and wrapped text, re-snap once
-        if (entriesEl.clientWidth !== widthBefore) {
-          const second = measureTopCumulative();
-          if (second.cumulative.length > 0) {
-            const secondTopHeight = second.cumulative[second.cumulative.length - 1];
-            const secondBudget = Math.min(availableForEntries, secondTopHeight);
-            entriesEl.style.maxHeight = `${pickSnappedHeight(second.cumulative, secondBudget)}px`;
-          }
-        }
-      }
-
-      if (pinToTop) {
-        entriesEl.scrollTop = 0;
-        readingAnchorRef.current = null;
-      } else {
-        entriesEl.scrollTop = prevScrollTop;
-        let anchored = false;
-        if (savedAnchor) {
-          const anchorEl = entriesEl.querySelector<HTMLElement>(
-            `.log-item[data-log-id="${savedAnchor.id}"]`
-          );
-          if (anchorEl) {
-            const entriesTop = entriesEl.getBoundingClientRect().top;
-            const curOffset = anchorEl.getBoundingClientRect().top - entriesTop;
-            const delta = curOffset - savedAnchor.offsetTop;
-            if (Math.abs(delta) > 0.5) {
-              entriesEl.scrollTop = Math.max(0, entriesEl.scrollTop + delta);
-            }
-            anchored = true;
-          }
-        }
-        // Fallback if user scrolled just before onScroll fired (before readingAnchorRef was populated)
-        if (!anchored && hasNewTopLog && prevScrollHeightRef.current > 0) {
-          const heightDelta = entriesEl.scrollHeight - prevScrollHeightRef.current;
-          if (heightDelta > 0) {
-            entriesEl.scrollTop = Math.max(0, prevScrollTop + heightDelta);
-          }
-        }
-      }
-
-      prevScrollHeightRef.current = entriesEl.scrollHeight;
-
-      if (releaseRafId !== null) window.cancelAnimationFrame(releaseRafId);
-      releaseRafId = window.requestAnimationFrame(() => {
-        releaseRafId = null;
-        if (pinToTop && hasNewTopLog && !isTouchingLogRef.current && logEntriesRef.current) {
-          logEntriesRef.current.scrollTop = 0;
-        }
-        suppressScrollTrackRef.current = false;
-      });
-    };
-
-    // Determine whether user is at the top of the log or scrolled down reading older logs:
-    // - If user scrolled back up to top (<= 16px), re-pin immediately even before onScroll fires.
-    // - If isAtTopRef was true, only treat non-zero scrollTop as scrolling down if the user
-    //   actually interacted within the last 250ms (prevents browser layout/anchor shifts on
-    //   prepended nodes from ever falsely unpinning top-of-log).
-    const TOP_THRESHOLD = 16;
-    const liveAtTop = entriesEl.scrollTop <= TOP_THRESHOLD;
-    const justInteracted = performance.now() - lastUserInputAtRef.current < 250;
-    if (liveAtTop) {
-      isAtTopRef.current = true;
-    } else if (isAtTopRef.current && justInteracted) {
-      isAtTopRef.current = false;
-    }
-    const shouldPinTop = isAtTopRef.current && !isTouchingLogRef.current;
-    recomputeLogSnap(shouldPinTop);
-
-    const onResize = () => recomputeLogSnap(isAtTopRef.current && entriesEl.scrollTop <= TOP_THRESHOLD);
-    const ro = new ResizeObserver(onResize);
-    if (panelEl.parentElement) ro.observe(panelEl.parentElement);
-    if (controlsBoxRef.current) ro.observe(controlsBoxRef.current);
-    window.addEventListener('resize', onResize);
-
-    return () => {
-      if (releaseRafId !== null) window.cancelAnimationFrame(releaseRafId);
-      suppressScrollTrackRef.current = false;
-      ro.disconnect();
-      window.removeEventListener('resize', onResize);
-    };
-  }, [
-    visibleLogsSig,
-    newestVisibleLogId,
-    logCollapsed,
-    logFilter,
-    lang,
-    state.phase,
-    state.pending?.type,
-    state.lastDrawnCard?.uid,
-    state.hasDrawnCardThisTurn,
-    isMyTurn,
-    isSpectator,
-    attackTargets.length,
-  ]);
-
   const canUseAbilityNow = (() => {
     if (!current.isHuman || !current.alive || !current.revealed || current.abilityVoided) return false;
     const cid = current.character.id;
@@ -581,7 +152,6 @@ export const ActionPanel: React.FC<Props> = ({
 
   return (
     <div
-      ref={actionPanelRef}
       className={`action-panel ${needsMyAction ? 'is-my-action' : ''} ${isSpectator ? 'is-spectator' : ''}`}
     >
       {isSpectator && (
@@ -645,7 +215,7 @@ export const ActionPanel: React.FC<Props> = ({
       )}
 
       {/* Interactive Controls */}
-      <div ref={controlsBoxRef} className="controls-box">
+      <div className="controls-box">
         {isPendingForHuman ? (
           <PendingControls
             lang={lang}
@@ -772,99 +342,26 @@ export const ActionPanel: React.FC<Props> = ({
             )}
 
             {/* Utility Row: Reveal & Special Ability */}
-            <div className="utility-row">
-              {!current.revealed && (
-                <button className="btn-ghost" onClick={onRevealSelf}>
-                  <Eye size={15} /> {t.revealIdentity}
-                </button>
-              )}
-              {canUseAbilityNow && (
-                <button
-                  className="btn-accent"
-                  onClick={() => onUseAbility()}
-                  title={current.character.abilityName}
-                >
-                  <Zap size={15} /> {t.specialMove}
-                </button>
-              )}
-            </div>
-          </>
-        )}
-      </div>
-
-      {/* Game Log */}
-      <div ref={logSectionRef} className={`game-log ${logCollapsed ? 'is-collapsed' : ''}`}>
-        <div className="game-log-header">
-          <h4>{t.battleLog}</h4>
-          <button
-            type="button"
-            className="log-toggle-btn"
-            onClick={() => setLogCollapsed((v) => !v)}
-          >
-            {logCollapsed ? (
-              <>
-                <ChevronDown size={14} /> {t.expandLog} ({state.logs.length})
-              </>
-            ) : (
-              <>
-                <ChevronUp size={14} /> {t.collapseLog}
-              </>
-            )}
-          </button>
-        </div>
-        {!logCollapsed && (
-          <div className="log-filter-row" role="tablist" aria-label={t.battleLog}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={logFilter === 'all'}
-              className={`log-filter-chip ${logFilter === 'all' ? 'active' : ''}`}
-              onClick={() => setLogFilter('all')}
-            >
-              {t.logFilterAll}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={logFilter === 'combat'}
-              className={`log-filter-chip ${logFilter === 'combat' ? 'active' : ''}`}
-              onClick={() => setLogFilter('combat')}
-            >
-              {t.logFilterCombat}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={logFilter === 'cards'}
-              className={`log-filter-chip ${logFilter === 'cards' ? 'active' : ''}`}
-              onClick={() => setLogFilter('cards')}
-            >
-              {t.logFilterCards}
-            </button>
-          </div>
-        )}
-        <div ref={logEntriesRef} className="log-entries">
-          {visibleLogs.length === 0 ? (
-            <div className="log-empty-hint">{t.noMatchingLogs}</div>
-          ) : (
-            visibleLogs.map((entry) => (
-              <div
-                key={entry.id}
-                data-log-id={entry.id}
-                className={`log-item log-${entry.tone} ${logCollapsed ? 'log-latest-animate' : ''}`}
-              >
-                <span className="log-turn">[T{entry.turn}]</span>{' '}
-                {renderLogText(entry.text, lang, (card) =>
-                  onZoomImage(
-                    `/assets/cards/${card.id}.webp`,
-                    card.name,
-                    getCardDesc(card.id, card.description, lang)
-                  )
+            {(!current.revealed || canUseAbilityNow) && (
+              <div className="utility-row">
+                {!current.revealed && (
+                  <button className="btn-ghost" onClick={onRevealSelf}>
+                    <Eye size={15} /> {t.revealIdentity}
+                  </button>
+                )}
+                {canUseAbilityNow && (
+                  <button
+                    className="btn-accent"
+                    onClick={() => onUseAbility()}
+                    title={current.character.abilityName}
+                  >
+                    <Zap size={15} /> {t.specialMove}
+                  </button>
                 )}
               </div>
-            ))
-          )}
-        </div>
+            )}
+          </>
+        )}
       </div>
     </div>
   );
