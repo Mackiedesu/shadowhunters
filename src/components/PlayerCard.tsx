@@ -64,11 +64,11 @@ export const PlayerCard: React.FC<Props> = ({
   };
 
   return (
-    <div className="player-card-wrapper">
+    <div className={`player-card-wrapper ${roleMenuOpen ? 'role-menu-open' : ''}`}>
       <div
         className={`player-card ${isCurrentTurn ? 'active-turn' : ''} ${
           !player.alive ? 'dead-player' : ''
-        } ${isHighlighted ? 'highlighted-seat' : ''}`}
+        } ${isHighlighted ? 'highlighted-seat' : ''} ${roleMenuOpen ? 'role-menu-open' : ''}`}
       >
       <div className="player-card-top">
         <div className="player-id-row">

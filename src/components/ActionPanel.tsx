@@ -160,6 +160,7 @@ export const ActionPanel: React.FC<Props> = ({
   const isAtTopRef = useRef<boolean>(true);
   const readingAnchorRef = useRef<{ id: number; offsetTop: number } | null>(null);
   const suppressScrollTrackRef = useRef<boolean>(false);
+  const lastUserInputAtRef = useRef<number>(0);
   const prevScrollHeightRef = useRef<number>(0);
   const prevNewestLogIdRef = useRef<number>(0);
   const effectiveTargetId =
@@ -234,9 +235,15 @@ export const ActionPanel: React.FC<Props> = ({
     const entriesEl = logEntriesRef.current;
     if (!entriesEl) return;
 
+    const TOP_THRESHOLD = 16;
+
+    const markUserInput = () => {
+      lastUserInputAtRef.current = performance.now();
+    };
+
     const onScroll = () => {
       if (suppressScrollTrackRef.current) return;
-      const atTop = entriesEl.scrollTop <= 12;
+      const atTop = entriesEl.scrollTop <= TOP_THRESHOLD;
       isAtTopRef.current = atTop;
       if (atTop) {
         readingAnchorRef.current = null;
@@ -262,16 +269,19 @@ export const ActionPanel: React.FC<Props> = ({
     let lastY = 0;
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length !== 1) return;
+      markUserInput();
       isTouchingLogRef.current = true;
       lastY = e.touches[0].clientY;
     };
 
     const onTouchEnd = () => {
+      markUserInput();
       isTouchingLogRef.current = false;
     };
 
     const onTouchMove = (e: TouchEvent) => {
       if (e.touches.length !== 1) return;
+      markUserInput();
       const canScroll = entriesEl.scrollHeight > entriesEl.clientHeight + 1;
       if (!canScroll) return;
 
@@ -291,6 +301,8 @@ export const ActionPanel: React.FC<Props> = ({
     };
 
     entriesEl.addEventListener('scroll', onScroll, { passive: true });
+    entriesEl.addEventListener('wheel', markUserInput, { passive: true });
+    entriesEl.addEventListener('pointerdown', markUserInput, { passive: true });
     entriesEl.addEventListener('touchstart', onTouchStart, { passive: true });
     entriesEl.addEventListener('touchmove', onTouchMove, { passive: false });
     entriesEl.addEventListener('touchend', onTouchEnd, { passive: true });
@@ -299,6 +311,8 @@ export const ActionPanel: React.FC<Props> = ({
     return () => {
       isTouchingLogRef.current = false;
       entriesEl.removeEventListener('scroll', onScroll);
+      entriesEl.removeEventListener('wheel', markUserInput);
+      entriesEl.removeEventListener('pointerdown', markUserInput);
       entriesEl.removeEventListener('touchstart', onTouchStart);
       entriesEl.removeEventListener('touchmove', onTouchMove);
       entriesEl.removeEventListener('touchend', onTouchEnd);
@@ -497,16 +511,23 @@ export const ActionPanel: React.FC<Props> = ({
       });
     };
 
-    // Always cross-check live entriesEl.scrollTop in addition to isAtTopRef so a wheel/touch
-    // scroll arriving milliseconds before a new log (before onScroll fires) never jumps to top.
-    const liveAtTop = entriesEl.scrollTop <= 12;
-    if (!liveAtTop) {
+    // Determine whether user is at the top of the log or scrolled down reading older logs:
+    // - If user scrolled back up to top (<= 16px), re-pin immediately even before onScroll fires.
+    // - If isAtTopRef was true, only treat non-zero scrollTop as scrolling down if the user
+    //   actually interacted within the last 250ms (prevents browser layout/anchor shifts on
+    //   prepended nodes from ever falsely unpinning top-of-log).
+    const TOP_THRESHOLD = 16;
+    const liveAtTop = entriesEl.scrollTop <= TOP_THRESHOLD;
+    const justInteracted = performance.now() - lastUserInputAtRef.current < 250;
+    if (liveAtTop) {
+      isAtTopRef.current = true;
+    } else if (isAtTopRef.current && justInteracted) {
       isAtTopRef.current = false;
     }
-    const shouldPinTop = isAtTopRef.current && liveAtTop && !isTouchingLogRef.current;
+    const shouldPinTop = isAtTopRef.current && !isTouchingLogRef.current;
     recomputeLogSnap(shouldPinTop);
 
-    const onResize = () => recomputeLogSnap(isAtTopRef.current && entriesEl.scrollTop <= 12);
+    const onResize = () => recomputeLogSnap(isAtTopRef.current && entriesEl.scrollTop <= TOP_THRESHOLD);
     const ro = new ResizeObserver(onResize);
     if (panelEl.parentElement) ro.observe(panelEl.parentElement);
     if (controlsBoxRef.current) ro.observe(controlsBoxRef.current);

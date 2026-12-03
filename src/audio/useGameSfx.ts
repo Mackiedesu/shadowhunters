@@ -233,7 +233,7 @@ export function useGameSfx({
       hasLog('is protected and takes 0 damage') ||
       hasLog('Ghostly Barrier blocks') ||
       hasLog('Talisman blocks');
-    const attackMissed = hasLog('attack missed');
+    const attackMissed = hasLog('attack missed') || hasLog(', but missed');
 
     // Check attacker's equipment BEFORE the attack resolved (prevState), so killing a target
     // and auto-looting their Handgun in the same step never falsely triggers handgun_hit.

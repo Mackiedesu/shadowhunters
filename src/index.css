@@ -3176,7 +3176,6 @@ button:not(:disabled):active {
   touch-action: pan-y;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
-  scroll-snap-type: y proximity;
 }
 
 .log-entries::-webkit-scrollbar,
@@ -3206,7 +3205,6 @@ button:not(:disabled):active {
 
 .log-item {
   flex-shrink: 0;
-  scroll-snap-align: start;
 }
 
 /* Desktop & Discord Activity PC / iPad Landscape Fit (>= 900px) */
@@ -3383,10 +3381,26 @@ button:not(:disabled):active {
   .player-seat-pos.seat-anchor-bottom,
   .player-seat-pos.seat-anchor-top,
   .player-seat-pos.seat-is-me {
-    position: static;
+    position: relative;
+    left: auto !important;
+    top: auto !important;
     transform: none;
     width: auto;
     z-index: auto;
+  }
+
+  .player-seat-pos:has(.role-popup),
+  .player-seat-pos:has(.role-menu-open),
+  .player-card-wrapper.role-menu-open {
+    position: relative;
+    z-index: 40;
+  }
+
+  .players-ring .prediction-inline-dock .role-popup {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    z-index: 42;
   }
 
   .player-seat-pos.seat-is-me {

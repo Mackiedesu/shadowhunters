@@ -566,6 +566,12 @@ export function evaluateWinConditions(
         winners.push({ playerId: p.id, reason: 'Killed a 13+ HP character' });
       }
     }
+    if (cid === 'daniel' && p.deathOrder === 1) {
+      winners.push({ playerId: p.id, reason: 'First character to die' });
+    }
+    if (cid === 'catherine' && p.deathOrder === 1) {
+      winners.push({ playerId: p.id, reason: 'First character to die' });
+    }
     if (cid === 'catherine' && alivePlayers.length <= 2 && p.alive) {
       winners.push({ playerId: p.id, reason: 'One of the last 2 characters remaining' });
     }
@@ -584,16 +590,8 @@ export function evaluateWinConditions(
       if (cid === 'allie' && p.alive && someoneElseWon(p.id)) {
         winners.push({ playerId: p.id, reason: 'Survived until another player won' });
         addedSecondary = true;
-      } else if (cid === 'daniel') {
-        if (p.deathOrder === 1) {
-          winners.push({ playerId: p.id, reason: 'First character to die' });
-          addedSecondary = true;
-        } else if (p.alive && allShadowsDead) {
-          winners.push({ playerId: p.id, reason: 'Survived and Hunters won' });
-          addedSecondary = true;
-        }
-      } else if (cid === 'catherine' && p.deathOrder === 1) {
-        winners.push({ playerId: p.id, reason: 'First character to die' });
+      } else if (cid === 'daniel' && p.alive && allShadowsDead) {
+        winners.push({ playerId: p.id, reason: 'Survived and Hunters won' });
         addedSecondary = true;
       } else if (cid === 'bryan' && p.areaId === 'erstwhile_altar' && someoneElseWon(p.id)) {
         winners.push({ playerId: p.id, reason: 'On Erstwhile Altar when another player won' });
@@ -1594,13 +1592,17 @@ export function performAttack(
     },
   };
 
+  const targetNames = targetIds
+    .map((id) => state.players.find((p) => p.id === id)?.name || id)
+    .join(', ');
+
   if (rawDiff === 0) {
     nextState = {
       ...nextState,
       logs: addLog(
         nextState.logs,
         nextState.turnNumber,
-        `${attacker.name}'s attack missed (rolled ${d6} & ${d4})!`,
+        `${attacker.name} attacked ${targetNames}, but missed (rolled ${d6} & ${d4})!`,
         'combat'
       ),
     };

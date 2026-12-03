@@ -223,6 +223,9 @@ export function translateLogText(text: string, lang: Lang): string {
   if ((m = text.match(/^(.+) targets (.+) for an attack!$/))) {
     return `${m[1]} chọn mục tiêu tấn công là ${m[2]}!`;
   }
+  if ((m = text.match(/^(.+) attacked (.+), but missed \(rolled (.+)\)!$/))) {
+    return `${m[1]} tấn công ${m[2]} nhưng bị hụt (tung ra ${m[3]})!`;
+  }
   if ((m = text.match(/^(.+)'s attack missed \(rolled (.+)\)!$/))) {
     return `Đòn đánh của ${m[1]} bị hụt (tung ra ${m[2]})!`;
   }
