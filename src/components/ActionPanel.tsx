@@ -19,6 +19,7 @@ import {
   hasEquipment,
 } from '../engine/gameEngine';
 import type { AreaId, DeckType, GameState } from '../types/game';
+import { DiceTray } from './DiceTray';
 
 interface Props {
   lang: Lang;
@@ -154,6 +155,7 @@ export const ActionPanel: React.FC<Props> = ({
     <div
       className={`action-panel ${needsMyAction ? 'is-my-action' : ''} ${isSpectator ? 'is-spectator' : ''}`}
     >
+      <DiceTray lang={lang} lastDice={state.lastDice} />
       {isSpectator && (
         <div className="spectator-banner">
           <Eye size={14} />

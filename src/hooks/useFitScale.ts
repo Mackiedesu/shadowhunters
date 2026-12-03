@@ -30,7 +30,7 @@ export function useFitScale(
       const padW = Math.max(0, rect.width - 8);
       const padH = Math.max(0, rect.height - 8);
       const raw = Math.min(padW / designWidth, padH / designHeight);
-      const clamped = Math.min(1.04, Math.max(0.36, Number(raw.toFixed(4))));
+      const clamped = Math.min(1.04, Math.max(0.32, Number(raw.toFixed(4))));
 
       setResult((prev) =>
         prev.active && Math.abs(prev.scale - clamped) < 0.003

@@ -5,7 +5,6 @@ import { ActionPanel } from './components/ActionPanel';
 import { BattleLogPanel } from './components/BattleLogPanel';
 import { CardReferenceModal } from './components/CardReferenceModal';
 import { DeckRail } from './components/DeckRail';
-import { DiceTray } from './components/DiceTray';
 import { EventToastOverlay } from './components/EventToastOverlay';
 import { GameBoard } from './components/GameBoard';
 import { GameOverModal } from './components/GameOverModal';
@@ -614,15 +613,21 @@ export function App() {
       </div>
 
       <main className="game-layout-tabletop">
-        <DeckRail
-          lang={lang}
-          state={gameState}
-          canInteract={canIActNow}
-          onDrawDeck={(deck: DeckType) => dispatchAction({ type: 'select_deck', deck })}
-        />
+        <section className="left-column">
+          <DeckRail
+            lang={lang}
+            state={gameState}
+            canInteract={canIActNow}
+            onDrawDeck={(deck: DeckType) => dispatchAction({ type: 'select_deck', deck })}
+          />
+          <BattleLogPanel
+            lang={lang}
+            logs={gameState.logs}
+            onZoomImage={openZoom}
+          />
+        </section>
 
         <div className="tabletop-stage" ref={tabletopStageRef}>
-          <DiceTray lastDice={gameState.lastDice} />
           <EventToastOverlay lang={lang} logs={gameState.logs} />
           <section
             className={`tabletop-arena ${fitScale.active ? 'is-scaled' : ''}`}
@@ -749,11 +754,6 @@ export function App() {
             }
             onKillLoot={(cardUid) => dispatchAction({ type: 'kill_loot', cardUid })}
             onDismissPassGate={() => dispatchAction({ type: 'dismiss_pass_gate' })}
-            onZoomImage={openZoom}
-          />
-          <BattleLogPanel
-            lang={lang}
-            logs={gameState.logs}
             onZoomImage={openZoom}
           />
         </section>

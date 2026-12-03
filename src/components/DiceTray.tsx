@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { TRANSLATIONS, type Lang } from '../i18n/translations';
 
 interface LastDice {
   d6: number;
@@ -7,6 +8,7 @@ interface LastDice {
 }
 
 interface Props {
+  lang: Lang;
   lastDice: LastDice | null;
 }
 
@@ -44,7 +46,8 @@ const D6Face: React.FC<{ value: number; faceClass: string }> = ({ value, faceCla
   );
 };
 
-export const DiceTray: React.FC<Props> = ({ lastDice }) => {
+export const DiceTray: React.FC<Props> = ({ lang, lastDice }) => {
+  const t = TRANSLATIONS[lang];
   const [rollKey, setRollKey] = useState(0);
   const prevSigRef = useRef<string | null>(null);
 
@@ -60,18 +63,20 @@ export const DiceTray: React.FC<Props> = ({ lastDice }) => {
     }
   }, [lastDice]);
 
-  if (!lastDice) return null;
-
-  const d6Val = Math.min(6, Math.max(1, lastDice.d6 || 1));
+  const isIdle = !lastDice;
+  const showD6 = isIdle || lastDice.d6 > 0;
+  const showD4 = isIdle || lastDice.d4 > 0;
+  const d6Val = isIdle ? 6 : Math.min(6, Math.max(1, lastDice.d6 || 1));
+  const d4Val = isIdle ? 4 : lastDice.d4;
   const rot = D6_ROTATIONS[d6Val] || D6_ROTATIONS[1];
 
   return (
-    <div className="dice-tray-top-left" aria-live="polite">
+    <div className={`dice-tray-inline ${isIdle ? 'is-idle' : ''}`} aria-live="polite">
       <div className="dice3d-pair" key={rollKey}>
-        {lastDice.d6 > 0 && (
-          <div className="die3d-scene" title={`d6: ${lastDice.d6}`}>
+        {showD6 && (
+          <div className="die3d-scene" title={isIdle ? 'd6' : `d6: ${d6Val}`}>
             <div
-              className="die3d-cube is-rolling"
+              className={`die3d-cube ${!isIdle ? 'is-rolling' : ''}`}
               style={
                 {
                   '--rx': rot.rx,
@@ -89,11 +94,11 @@ export const DiceTray: React.FC<Props> = ({ lastDice }) => {
           </div>
         )}
 
-        {lastDice.d4 > 0 && (
-          <div className="die3d-d4-scene" title={`d4: ${lastDice.d4}`}>
-            <div className="die3d-d4 is-rolling">
+        {showD4 && (
+          <div className="die3d-d4-scene" title={isIdle ? 'd4' : `d4: ${d4Val}`}>
+            <div className={`die3d-d4 ${!isIdle ? 'is-rolling' : ''}`}>
               <div className="die3d-d4-shape">
-                <span className="die3d-d4-num">{lastDice.d4}</span>
+                <span className="die3d-d4-num">{d4Val}</span>
               </div>
             </div>
           </div>
@@ -101,7 +106,7 @@ export const DiceTray: React.FC<Props> = ({ lastDice }) => {
       </div>
 
       <div className="dice-tray-meta">
-        <span className="dice-tray-label">{lastDice.label}</span>
+        <span className="dice-tray-label">{isIdle ? t.diceReady : lastDice.label}</span>
       </div>
     </div>
   );

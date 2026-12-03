@@ -27,7 +27,7 @@ const CARD_NAME_REGEX = new RegExp(
   'gi'
 );
 
-const TOP_SIG_LIMIT = 10;
+const TOP_SIG_LIMIT = 24;
 const TOP_THRESHOLD = 16;
 
 function renderLogText(

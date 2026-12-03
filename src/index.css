@@ -1904,7 +1904,7 @@ button:not(:disabled):active {
     gap: 10px;
   }
   .players-ring {
-    order: 3;
+    order: 4;
     position: static;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
@@ -3029,11 +3029,12 @@ button:not(:disabled):active {
 }
 
 .log-filter-chip {
-  flex: 1;
-  padding: 4px 6px;
+  flex: 1 1 auto;
+  padding: 4px 5px;
   border-radius: 6px;
   font-size: 0.7rem;
   font-weight: 700;
+  white-space: nowrap;
   background: rgba(15, 19, 30, 0.75);
   color: var(--muted);
   border: 1px solid var(--border);
@@ -3059,19 +3060,22 @@ button:not(:disabled):active {
   padding: 12px 6px;
 }
 
-/* Left Card Decks Rail & Centered 3-Zone Board */
+/* Horizontal Card Decks Bar & Centered 3-Zone Board */
 .decks-sidebar {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  justify-content: center;
-  gap: 14px;
-  padding: 12px 8px;
-  background: rgba(16, 20, 32, 0.84);
+  justify-content: space-around;
+  width: 100%;
+  gap: 8px;
+  padding: 12px 8px 8px;
+  background: rgba(16, 20, 31, 0.92);
   border: 1px solid var(--border);
   border-radius: 14px;
   backdrop-filter: blur(8px);
-  align-self: center;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42);
+  align-self: stretch;
+  flex-shrink: 0;
   z-index: 20;
 }
 
@@ -3084,8 +3088,8 @@ button:not(:disabled):active {
 }
 
 .deck-rail-btn .deck-stack-cards {
-  width: 58px;
-  height: 82px;
+  width: 50px;
+  height: 70px;
 }
 
 .deck-rail-label {
@@ -3304,13 +3308,29 @@ button:not(:disabled):active {
   }
 
   .app-shell.in-game .game-layout-tabletop {
-    grid-template-columns: 88px minmax(0, 1fr) clamp(280px, 26vw, 336px);
-    gap: 12px;
-    padding: 8px 14px 10px;
+    grid-template-columns: clamp(244px, 21.5vw, 304px) minmax(0, 1fr) clamp(256px, 22.5vw, 318px);
+    max-width: none;
+    gap: 10px;
+    padding: 8px 12px 10px;
     flex: 1;
     min-height: 0;
     align-items: stretch;
     overflow: hidden;
+  }
+
+  .app-shell.in-game .left-column {
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 10px;
+    overflow: hidden;
+  }
+
+  .app-shell.in-game .left-column .decks-sidebar {
+    flex: 0 0 auto;
+    width: 100%;
   }
 
   .app-shell.in-game .tabletop-stage {
@@ -3329,21 +3349,18 @@ button:not(:disabled):active {
   }
 
   .app-shell.in-game .action-column {
-    --action-col-gap: 10px;
-    --battle-log-h: clamp(220px, 52.5%, 326px);
     height: 100%;
     min-height: 0;
     display: flex;
     flex-direction: column;
     justify-content: flex-start;
-    gap: var(--action-col-gap);
     overflow: hidden;
   }
 
   .app-shell.in-game .action-panel {
     flex: 1 1 0;
-    height: auto;
-    max-height: none;
+    height: 100%;
+    max-height: 100%;
     min-height: 0;
     width: 100%;
     display: flex;
@@ -3358,6 +3375,7 @@ button:not(:disabled):active {
 
   .app-shell.in-game .turn-banner,
   .app-shell.in-game .dice-box,
+  .app-shell.in-game .dice-tray-inline,
   .app-shell.in-game .drawn-card-banner,
   .app-shell.in-game .spectator-banner,
   .app-shell.in-game .action-alert-banner {
@@ -3383,9 +3401,9 @@ button:not(:disabled):active {
   }
 
   .app-shell.in-game .battle-log-panel {
-    flex: 0 0 var(--battle-log-h);
-    height: var(--battle-log-h);
-    max-height: var(--battle-log-h);
+    flex: 1 1 0;
+    height: auto;
+    max-height: none;
     min-height: 0;
     width: 100%;
     display: flex;
@@ -3438,12 +3456,16 @@ button:not(:disabled):active {
     padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px));
   }
 
+  .left-column {
+    display: contents;
+  }
+
   .decks-sidebar {
     order: 0;
     flex-direction: row;
     justify-content: space-around;
     width: 100%;
-    padding: 8px 10px;
+    padding: 10px 10px 8px;
     gap: 8px;
   }
 
@@ -3517,8 +3539,8 @@ button:not(:disabled):active {
   }
 
   .action-panel {
-    height: min(330px, 46dvh);
-    max-height: min(330px, 46dvh);
+    height: min(370px, 50dvh);
+    max-height: min(370px, 50dvh);
     width: 100%;
     padding: 12px;
     gap: 10px;
@@ -3544,6 +3566,7 @@ button:not(:disabled):active {
   }
 
   .battle-log-panel {
+    order: 3;
     height: min(316px, 50dvh);
     max-height: min(316px, 50dvh);
     width: 100%;
@@ -3594,25 +3617,35 @@ button:not(:disabled):active {
 }
 
 /* =========================================================
-   Pure CSS 3D Dice Tray (Top-Left of Tabletop)
+   Pure CSS 3D Dice Tray (Embedded at Top of Action Panel)
    ========================================================= */
 
-.dice-tray-top-left {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  z-index: 32;
+.dice-tray-inline {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 11px;
-  border-radius: 12px;
-  background: rgba(15, 19, 30, 0.9);
-  border: 1px solid rgba(255, 213, 79, 0.28);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.65);
-  backdrop-filter: blur(8px);
-  pointer-events: none;
-  max-width: 265px;
+  width: 100%;
+  min-height: 54px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(11, 14, 24, 0.86);
+  border: 1px solid rgba(255, 213, 79, 0.3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  flex-shrink: 0;
+}
+
+.dice-tray-inline.is-idle {
+  border-color: rgba(255, 255, 255, 0.08);
+  background: rgba(11, 14, 24, 0.56);
+}
+
+.dice-tray-inline.is-idle .dice3d-pair {
+  opacity: 0.72;
+}
+
+.dice-tray-inline.is-idle .dice-tray-label {
+  color: var(--muted);
+  font-weight: 600;
 }
 
 .dice3d-pair {
@@ -3759,22 +3792,46 @@ button:not(:disabled):active {
 }
 
 @media (min-width: 900px) and (max-width: 1180px) {
-  .dice-tray-top-left {
-    transform: scale(0.76);
-    transform-origin: top left;
-    top: 6px;
-    left: 6px;
+  .app-shell.in-game .left-column .decks-sidebar {
+    padding: 10px 6px 6px;
+    gap: 4px;
+  }
+  .app-shell.in-game .left-column .deck-rail-btn .deck-stack-cards {
+    width: 44px;
+    height: 62px;
   }
   .app-shell.in-game .game-log h4 {
-    font-size: 0.7rem;
-    letter-spacing: 0.15px;
+    font-size: 0.66rem;
+    letter-spacing: 0.1px;
+  }
+  .app-shell.in-game .log-toggle-btn {
+    padding: 2px 6px;
+    font-size: 0.65rem;
+  }
+  .app-shell.in-game .game-log-count {
+    display: none;
+  }
+  .app-shell.in-game .log-filter-chip {
+    font-size: 0.64rem;
+    padding: 4px 3px;
   }
 }
 
 @media (min-width: 900px) and (max-height: 680px) {
-  .app-shell.in-game .action-column {
-    --action-col-gap: 8px;
-    --battle-log-h: clamp(220px, 50%, 312px);
+  .app-shell.in-game .left-column {
+    gap: 8px;
+  }
+  .app-shell.in-game .left-column .decks-sidebar {
+    padding: 9px 6px 6px;
+    gap: 4px;
+  }
+  .app-shell.in-game .left-column .deck-rail-btn .deck-stack-cards {
+    width: 42px;
+    height: 58px;
+  }
+  .app-shell.in-game .dice-tray-inline {
+    min-height: 48px;
+    padding: 6px 9px;
   }
   .app-shell.in-game .action-panel {
     gap: 6px;
@@ -3818,13 +3875,6 @@ button:not(:disabled):active {
 }
 
 @media (max-width: 899px) {
-  .dice-tray-top-left {
-    position: static;
-    width: 100%;
-    max-width: none;
-    order: 0;
-    justify-content: flex-start;
-  }
   .players-ring .char-card-back {
     padding: 5px;
   }
