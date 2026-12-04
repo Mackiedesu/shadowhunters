@@ -1177,7 +1177,6 @@ button:not(:disabled):active {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-  margin-top: auto;
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
@@ -1209,7 +1208,7 @@ button:not(:disabled):active {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  margin: auto 0;
+  margin: 0;
   padding: 14px 12px;
   background: var(--bg-card);
   border: 1px solid rgba(255, 255, 255, 0.05);
@@ -3414,10 +3413,11 @@ button:not(:disabled):active {
   }
 
   .app-shell.in-game .battle-log-panel.is-collapsed {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
     height: auto;
-    max-height: none;
+    max-height: 100%;
     min-height: 0;
+    overflow: hidden;
   }
 
   .app-shell.in-game .battle-log-panel .log-entries {
@@ -3431,10 +3431,13 @@ button:not(:disabled):active {
   }
 
   .app-shell.in-game .battle-log-panel.is-collapsed .log-entries {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
     min-height: 0;
     max-height: none;
-    overflow: visible;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
   }
 }
 

@@ -29,6 +29,7 @@ const CARD_NAME_REGEX = new RegExp(
 
 const TOP_SIG_LIMIT = 24;
 const TOP_THRESHOLD = 16;
+const COLLAPSED_LOG_COUNT = 6;
 
 function renderLogText(
   text: string,
@@ -98,7 +99,7 @@ export const BattleLogPanel: React.FC<Props> = ({ lang, logs, onZoomImage }) => 
     return entry.tone === 'card' || entry.tone === 'reveal';
   });
 
-  const visibleLogs = logCollapsed ? logs.slice(0, 1) : filteredLogs;
+  const visibleLogs = logCollapsed ? logs.slice(0, COLLAPSED_LOG_COUNT) : filteredLogs;
   const newestVisibleLogId = visibleLogs[0]?.id ?? 0;
   const newestFilteredId = filteredLogs[0]?.id ?? 0;
   const topVisibleSig = visibleLogs
@@ -225,15 +226,78 @@ export const BattleLogPanel: React.FC<Props> = ({ lang, logs, onZoomImage }) => 
     };
   }, []);
 
-  // Snap .log-entries cleanly to whole log items inside the fixed-height Battle Log frame:
-  // - The outer .battle-log-panel keeps its fixed 6-log frame height from turn 1
-  // - No log item is ever sliced horizontally in half at the bottom edge of the scroll viewport
+  // Snap .log-entries cleanly to whole log items inside the Battle Log frame:
+  // - Expanded: fills available column height and snaps to whole log items
+  // - Collapsed: shows up to 6 most recent logs at natural height, and snaps to whole
+  //   log items if the parent column is shorter so no log is ever sliced horizontally
   // - When user is at top, new logs stay pinned cleanly at scrollTop = 0
   // - When user is scrolled down reading older logs, keep exact reading position without jumping
   useLayoutEffect(() => {
     const logPanelEl = logPanelRef.current;
     const entriesEl = logEntriesRef.current;
     if (!logPanelEl || !entriesEl) return;
+
+    const parentEl = logPanelEl.parentElement;
+    const isConstrainedParent = (el: HTMLElement | null): el is HTMLElement => {
+      if (!el) return false;
+      const cs = window.getComputedStyle(el);
+      if (cs.display === 'contents' || cs.display === 'none') return false;
+      return (
+        cs.display === 'flex' &&
+        (cs.overflowY === 'hidden' ||
+          cs.overflowY === 'clip' ||
+          cs.overflowY === 'auto' ||
+          cs.overflowY === 'scroll')
+      );
+    };
+
+    const getPanelBudgetHeight = (): number | null => {
+      if (!logCollapsed) {
+        return logPanelEl.clientHeight > 0 ? logPanelEl.clientHeight : null;
+      }
+      if (!isConstrainedParent(parentEl)) {
+        return null;
+      }
+      const parentInnerH = parentEl.clientHeight;
+      if (parentInnerH <= 0) return null;
+
+      const parentCs = window.getComputedStyle(parentEl);
+      const parentPadY =
+        (parseFloat(parentCs.paddingTop) || 0) +
+        (parseFloat(parentCs.paddingBottom) || 0);
+      const parentGap = parseFloat(parentCs.rowGap || parentCs.gap) || 0;
+
+      let otherSiblingsHeight = 0;
+      let visibleSiblings = 0;
+      for (const child of Array.from(parentEl.children) as HTMLElement[]) {
+        const cCs = window.getComputedStyle(child);
+        if (cCs.display === 'none') continue;
+        visibleSiblings++;
+        if (child === logPanelEl) continue;
+        otherSiblingsHeight +=
+          child.getBoundingClientRect().height +
+          (parseFloat(cCs.marginTop) || 0) +
+          (parseFloat(cCs.marginBottom) || 0);
+      }
+      const parentGapsTotal = Math.max(0, visibleSiblings - 1) * parentGap;
+      const logPanelCs = window.getComputedStyle(logPanelEl);
+      const logMarginY =
+        (parseFloat(logPanelCs.marginTop) || 0) +
+        (parseFloat(logPanelCs.marginBottom) || 0);
+      const logBorderY =
+        (parseFloat(logPanelCs.borderTopWidth) || 0) +
+        (parseFloat(logPanelCs.borderBottomWidth) || 0);
+
+      const maxInnerH = Math.floor(
+        parentInnerH -
+          parentPadY -
+          otherSiblingsHeight -
+          parentGapsTotal -
+          logMarginY -
+          logBorderY
+      );
+      return maxInnerH > 0 ? maxInnerH : null;
+    };
 
     const filterChanged = prevFilterRef.current !== logFilter;
     const collapsedChanged = prevCollapsedRef.current !== logCollapsed;
@@ -260,11 +324,6 @@ export const BattleLogPanel: React.FC<Props> = ({ lang, logs, onZoomImage }) => 
     let releaseRafId: number | null = null;
 
     const recomputeLogSnap = (pinToTop: boolean, isNewTopEvent: boolean) => {
-      if (logCollapsed) {
-        entriesEl.style.maxHeight = '';
-        return;
-      }
-
       suppressScrollTrackRef.current = true;
       const prevScrollTop = entriesEl.scrollTop;
       const savedAnchor = readingAnchorRef.current;
@@ -272,8 +331,13 @@ export const BattleLogPanel: React.FC<Props> = ({ lang, logs, onZoomImage }) => 
       // Reset before measuring natural heights without artificial clipping
       entriesEl.style.maxHeight = '';
 
-      const panelInnerH = logPanelEl.clientHeight;
-      if (panelInnerH <= 0) {
+      const panelInnerH = getPanelBudgetHeight();
+      if (panelInnerH === null || panelInnerH <= 0) {
+        if (pinToTop) {
+          entriesEl.scrollTop = 0;
+          readingAnchorRef.current = null;
+        }
+        prevScrollHeightRef.current = entriesEl.scrollHeight;
         suppressScrollTrackRef.current = false;
         return;
       }
@@ -313,13 +377,15 @@ export const BattleLogPanel: React.FC<Props> = ({ lang, logs, onZoomImage }) => 
         if (totalCount === 0) return { totalCount: 0, cumulative: [] as number[] };
         const entriesCs = window.getComputedStyle(entriesEl);
         const itemGap = parseFloat(entriesCs.rowGap || entriesCs.gap) || 6;
-        let acc = 0;
+        const padTop = parseFloat(entriesCs.paddingTop) || 0;
+        const padBottom = parseFloat(entriesCs.paddingBottom) || 0;
+        let acc = padTop;
         const cumulative: number[] = [];
         for (let i = 0; i < totalCount; i++) {
-          const h = Math.ceil(items[i].getBoundingClientRect().height);
+          const h = items[i].getBoundingClientRect().height;
           acc += (i > 0 ? itemGap : 0) + h;
-          cumulative.push(acc);
-          if (acc > availableForEntries + 80) break;
+          cumulative.push(Math.ceil(acc + padBottom));
+          if (acc + padBottom > availableForEntries + 80) break;
         }
         return { totalCount, cumulative };
       };
@@ -417,13 +483,26 @@ export const BattleLogPanel: React.FC<Props> = ({ lang, logs, onZoomImage }) => 
 
     let lastPanelW = logPanelEl.clientWidth;
     let lastPanelH = logPanelEl.clientHeight;
+    let lastParentW = parentEl?.clientWidth ?? 0;
+    let lastParentH = parentEl?.clientHeight ?? 0;
 
     const onWindowResize = () => {
       recomputeLogSnap(isAtTopRef.current && entriesEl.scrollTop <= TOP_THRESHOLD, false);
     };
 
     const onObservedResize = () => {
-      if (logCollapsed) return;
+      if (logCollapsed) {
+        if (!isConstrainedParent(parentEl)) return;
+        const nextPW = parentEl.clientWidth;
+        const nextPH = parentEl.clientHeight;
+        if (Math.abs(nextPW - lastParentW) < 0.5 && Math.abs(nextPH - lastParentH) < 0.5) {
+          return;
+        }
+        lastParentW = nextPW;
+        lastParentH = nextPH;
+        recomputeLogSnap(isAtTopRef.current && entriesEl.scrollTop <= TOP_THRESHOLD, false);
+        return;
+      }
       const nextW = logPanelEl.clientWidth;
       const nextH = logPanelEl.clientHeight;
       if (Math.abs(nextW - lastPanelW) < 0.5 && Math.abs(nextH - lastPanelH) < 0.5) {
@@ -436,6 +515,7 @@ export const BattleLogPanel: React.FC<Props> = ({ lang, logs, onZoomImage }) => 
 
     const ro = new ResizeObserver(onObservedResize);
     ro.observe(logPanelEl);
+    if (parentEl) ro.observe(parentEl);
     window.addEventListener('resize', onWindowResize);
 
     return () => {
@@ -543,11 +623,11 @@ export const BattleLogPanel: React.FC<Props> = ({ lang, logs, onZoomImage }) => 
         {visibleLogs.length === 0 ? (
           <div className="log-empty-hint">{t.noMatchingLogs}</div>
         ) : (
-          visibleLogs.map((entry) => (
+          visibleLogs.map((entry, idx) => (
             <div
               key={entry.id}
               data-log-id={entry.id}
-              className={`log-item log-${entry.tone} ${logCollapsed ? 'log-latest-animate' : ''}`}
+              className={`log-item log-${entry.tone} ${logCollapsed && idx === 0 ? 'log-latest-animate' : ''}`}
             >
               <span className="log-turn">[T{entry.turn}]</span>{' '}
               {renderLogText(entry.text, lang, (card) =>
