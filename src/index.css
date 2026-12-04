@@ -1135,6 +1135,7 @@ button:not(:disabled):active {
 }
 
 .btn-stack,
+.pending-box,
 .target-list {
   display: flex;
   flex-direction: column;
@@ -1142,10 +1143,8 @@ button:not(:disabled):active {
 }
 
 .target-list {
-  max-height: 168px;
-  overflow-y: auto;
-  padding-right: 3px;
-  scrollbar-width: thin;
+  max-height: none;
+  overflow: visible;
 }
 
 .target-list.target-grid {
@@ -3564,8 +3563,8 @@ button:not(:disabled):active {
   }
 
   .action-panel .target-list {
-    max-height: 210px;
-    -webkit-overflow-scrolling: touch;
+    max-height: none;
+    overflow: visible;
   }
 
   .battle-log-panel {
